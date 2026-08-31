@@ -53,11 +53,6 @@
 #define L2CAP_CID_ATT               0x0004
 #define L2CAP_CID_SMP               0x0006
 
-/// SMP opcodes and error codes we need in order to decline pairing
-#define SMP_PAIRING_REQ             0x01
-#define SMP_PAIRING_FAILED          0x05
-#define SMP_ERR_PAIRING_NOT_SUPPORTED 0x05
-
 /// Advertising channel indices
 #define ADV_CHAN_37 37
 #define ADV_CHAN_38 38

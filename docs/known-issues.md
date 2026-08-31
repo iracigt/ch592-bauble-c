@@ -17,11 +17,12 @@ tightening, since the lead is paid as receive time on every connection event.
 to keep listening. Any packet in the advertising receive window therefore ends
 it, including another device's traffic and noise that fails CRC.
 
-## Pairing is not implemented
+## Pairing stops at encryption
 
-A Pairing Request is answered with Pairing Failed / Pairing Not Supported, and
-`LL_ENC_REQ` gets `LL_UNKNOWN_RSP`. SMP and LL encryption are the remaining
-work.
+Legacy Just Works pairing runs to the end of the SMP exchange and settles on a
+short term key. The central then sends `LL_ENC_REQ`, which gets
+`LL_UNKNOWN_RSP`, so pairing fails there. LL encryption and AES-CCM on the data
+path are the remaining work.
 
 ## Requests that arrive too early are dropped
 
@@ -33,6 +34,12 @@ before the previous response has been acknowledged is discarded and reported as
 
 A 100 ms interval measures 103.8 ms on air. The per-channel time is added to
 the interval rather than absorbed into it.
+
+## The random source is a stand-in
+
+`rand32()` in `aes.c` is an LFSR stirred with the RSSI of received packets. No
+hardware entropy source has been found on this part yet. Pairing runs, but the
+random values it commits to are guessable.
 
 ## Bring-up counters are scaffolding
 

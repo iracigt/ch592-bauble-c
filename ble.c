@@ -6,6 +6,7 @@
 #include "rf.h"
 #include "aes.h"
 #include "ble.h"
+#include "smp.h"
 #include "gatt.h"
 
 /// Timer used to schedule the start of each advertising or connection event
@@ -463,6 +464,12 @@ static void conn_accept() {
     conn_event_count = 0xffff;
     conn_widening = conn_widening_for(1);
 
+    // The confirm value covers the addresses that were on the air here: the
+    // initiator's, from this PDU's header and payload, and our own, which we
+    // only ever advertise as a random static address
+    smp_conn_start(&rx_buf[2], (rx_buf[0] & PDU_TXADD_RANDOM) != 0,
+                   own_addr, true);
+
     ll_state = LL_STATE_CONNECTED;
     ble_counters.connects++;
     ble_status_set(BLE_STATUS_CONNECTED);
@@ -598,12 +605,7 @@ static void l2cap_recv(const uint8_t *frame, uint8_t len) {
             break;
 
         case L2CAP_CID_SMP:
-            // We cannot encrypt yet, so say so rather than time the peer out
-            if(payload_len >= 1 && payload[0] == SMP_PAIRING_REQ) {
-                out[0] = SMP_PAIRING_FAILED;
-                out[1] = SMP_ERR_PAIRING_NOT_SUPPORTED;
-                n = 2;
-            }
+            n = smp_request(payload, payload_len, out, out_max);
             break;
 
         default:

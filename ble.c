@@ -166,6 +166,26 @@ static adv_stage_t adv_stage;
 
 ble_counters_t ble_counters = {0};
 
+/// Events reported to the application, set from interrupt context and
+/// cleared by the application once it has handled them
+static volatile uint32_t ble_status_reg = 0;
+
+uint32_t ble_status() {
+    return ble_status_reg;
+}
+
+void ble_status_clear(uint32_t mask) {
+    // Read modify write against an interrupt that only ever sets bits, so
+    // clearing has to be atomic or an event could be lost
+    __disable_irq();
+    ble_status_reg &= ~mask;
+    __enable_irq();
+}
+
+void ble_status_set(uint32_t mask) {
+    ble_status_reg |= mask;
+}
+
 void ble_init(const uint8_t addr[6]) {
     ll_state = LL_STATE_IDLE;
 
@@ -345,6 +365,7 @@ static uint32_t conn_widening_for(uint32_t events) {
 /// a completion callback, where the radio may not be started.
 static void conn_close() {
     ble_counters.disconnects++;
+    ble_status_set(BLE_STATUS_DISCONNECTED);
     rf_clear_timer(TIMER_RX_WINDOW);
     rf_cancel();
     rf_set_access_addr(ADV_ADDRESS);
@@ -373,6 +394,7 @@ static void conn_accept() {
     conn_build_chan_list();
     if(num_used_chans == 0 || conn.hop < 5 || conn.hop > 16) {
         // Unusable parameters; ignore the request and keep advertising
+        ble_status_set(BLE_STATUS_ERROR);
         adv_advance();
         return;
     }
@@ -394,6 +416,7 @@ static void conn_accept() {
 
     ll_state = LL_STATE_CONNECTED;
     ble_counters.connects++;
+    ble_status_set(BLE_STATUS_CONNECTED);
 
     // The first connection event is anchored a fixed delay plus the window
     // offset after the end of the CONNECT_IND, which is where we are now.
@@ -510,7 +533,10 @@ static void l2cap_recv(const uint8_t *frame, uint8_t len) {
 
     // The client was told our packets hold no more than a default ATT PDU,
     // so a frame that does not fit in one is not one we can reassemble
-    if(payload_len + L2CAP_HDR_LEN > len) return;
+    if(payload_len + L2CAP_HDR_LEN > len) {
+        ble_status_set(BLE_STATUS_ERROR);
+        return;
+    }
 
     const uint8_t *payload = &frame[L2CAP_HDR_LEN];
     uint8_t *out = &data_pdu[2 + L2CAP_HDR_LEN];
@@ -660,7 +686,11 @@ static bool conn_on_rx_done(bool crc_ok) {
         // Only answer once the last answer is off our hands. A central will
         // not ask again before acknowledging, so this only drops requests
         // that were out of turn anyway.
-        if(tx_len == 0) {
+        if(tx_len != 0) {
+            // Something arrived that we have no room to answer
+            ble_status_set(BLE_STATUS_ERROR);
+        }
+        else {
             switch(rx_buf[0] & 0x03) {
                 case LLID_CONTROL:
                     conn_handle_control(rx_buf[1]);

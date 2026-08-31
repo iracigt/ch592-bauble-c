@@ -50,10 +50,9 @@ static const gatt_attr_t attrs[] = {
 
 #define NUM_ATTRS (sizeof(attrs) / sizeof(attrs[0]))
 
-__attribute__((weak))
-void gatt_on_write(uint16_t handle, const uint8_t *data, uint8_t len) {
-    (void)handle; (void)data; (void)len;
-}
+/// The attribute a client wrote most recently, for the application to look at
+/// once it sees BLE_STATUS_ATT_WRITE
+static volatile uint16_t written_handle = 0;
 
 /* --- Helpers --- */
 
@@ -253,7 +252,13 @@ static uint8_t att_write(const uint8_t *req, uint8_t len, uint8_t *rsp) {
     uint8_t n = len - 3;
     if(n > a->len) n = a->len;
     memcpy((uint8_t *)a->value, &req[3], n);
-    gatt_on_write(handle, &req[3], n);
+
+    written_handle = handle;
+    ble_status_set(BLE_STATUS_ATT_WRITE);
+    if(handle == GATT_HANDLE_CCCD) {
+        ble_status_set((val_cccd[0] & 0x01) ? BLE_STATUS_NOTIFY_ENABLED
+                                            : BLE_STATUS_NOTIFY_DISABLED);
+    }
 
     if(!respond) return 0;
     rsp[0] = ATT_WRITE_RSP;
@@ -309,4 +314,17 @@ bool gatt_notify(uint16_t handle) {
     memcpy(&pdu[3], a->value, n);
 
     return ble_send_l2cap(L2CAP_CID_ATT, pdu, 3 + n);
+}
+
+uint16_t gatt_written_handle() {
+    return written_handle;
+}
+
+uint8_t gatt_read(uint16_t handle, uint8_t *out, uint8_t max) {
+    const gatt_attr_t *a = attr_by_handle(handle);
+    if(!a) return 0;
+
+    uint8_t n = a->len < max ? a->len : max;
+    memcpy(out, a->value, n);
+    return n;
 }

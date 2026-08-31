@@ -72,17 +72,28 @@ uint8_t gatt_att_request(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t 
 bool gatt_notify(uint16_t handle);
 
 /**
- * Called when a client writes to a characteristic value
+ * The attribute a client wrote most recently
  *
- * The default implementation does nothing; define it to react to writes.
+ * Meaningful once BLE_STATUS_ATT_WRITE has been seen in the status register.
  *
- * @param handle the attribute written
- * @param data the value written
- * @param len length of the value
+ * @return the handle written
  */
-void gatt_on_write(uint16_t handle, const uint8_t *data, uint8_t len);
+uint16_t gatt_written_handle();
+
+/**
+ * Read the current value of an attribute
+ *
+ * @param handle the attribute to read
+ * @param out destination for the value
+ * @param max space available at out
+ * @return length copied, or 0 if there is no such attribute
+ */
+uint8_t gatt_read(uint16_t handle, uint8_t *out, uint8_t max);
 
 /// Handle of the characteristic the client can read, write and be notified of
 #define GATT_HANDLE_STATE 0x0009
+
+/// Handle of that characteristic's client configuration descriptor
+#define GATT_HANDLE_CCCD  0x000A
 
 #endif

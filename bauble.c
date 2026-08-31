@@ -30,10 +30,32 @@ void blink(int n) {
 }
 
 
-/// A client writing the state characteristic turns the LED on or off
-void gatt_on_write(uint16_t handle, const uint8_t *data, uint8_t len) {
-    if(handle != GATT_HANDLE_STATE || len < 1) return;
-    funDigitalWrite(LED_PIN, data[0] ? LED_ON : LED_OFF);
+/// Handle whatever the stack has reported since we last looked
+static void handle_ble_events() {
+    uint32_t status = ble_status();
+    if(!status) return;
+    ble_status_clear(status);
+
+    if(status & BLE_STATUS_CONNECTED) {
+        printf("connected\n");
+    }
+
+    if(status & BLE_STATUS_DISCONNECTED) {
+        printf("disconnected\n");
+    }
+
+    if(status & BLE_STATUS_ERROR) {
+        printf("stack error\n");
+    }
+
+    if(status & BLE_STATUS_ATT_WRITE) {
+        // A client writing the state characteristic turns the LED on or off
+        if(gatt_written_handle() == GATT_HANDLE_STATE) {
+            uint8_t state = 0;
+            gatt_read(GATT_HANDLE_STATE, &state, sizeof(state));
+            funDigitalWrite(LED_PIN, state ? LED_ON : LED_OFF);
+        }
+    }
 }
 
 int main()
@@ -52,11 +74,15 @@ int main()
     ble_adv_start(100000); // 100 ms
 
     while(1) {
-        // blink(1);
+        // Poll often enough to react promptly; report far less often
+        for(int i = 0; i < 50; i++) {
+            handle_ble_events();
+            Delay_Ms(10);
+        }
+
         printf("IRQs: tx = %6d rx = %6d tmr = %6d | conn: %d/%d events = %6d rx = %6d\n",
                ble_counters.tx_irqs, ble_counters.rx_irqs, ble_counters.timer_irqs,
                ble_counters.connects, ble_counters.disconnects,
                ble_counters.conn_events, ble_counters.conn_rx);
-        Delay_Ms(500);
     }
 }

@@ -77,6 +77,46 @@ typedef struct {
 extern ble_counters_t ble_counters;
 
 /**
+ * Status register bits
+ *
+ * The stack runs in interrupt context, so it never calls up into the
+ * application. It sets a bit here instead, and the application polls for it
+ * from its main loop and handles the event outside the interrupt.
+ */
+#define BLE_STATUS_CONNECTED        (1u << 0)   ///< a connection was taken up
+#define BLE_STATUS_DISCONNECTED     (1u << 1)   ///< the connection was dropped
+#define BLE_STATUS_ATT_WRITE        (1u << 2)   ///< a client wrote an attribute
+#define BLE_STATUS_NOTIFY_ENABLED   (1u << 3)   ///< notifications were enabled
+#define BLE_STATUS_NOTIFY_DISABLED  (1u << 4)   ///< and disabled again
+
+/// The top bit is reserved to mean that something went wrong: a request the
+/// stack had to drop, or a peer that asked for something it cannot have
+#define BLE_STATUS_ERROR            (1u << 31)
+
+/**
+ * Read the status register
+ *
+ * @return the events reported since they were last cleared
+ */
+uint32_t ble_status();
+
+/**
+ * Clear status register bits
+ *
+ * @param mask the bits to clear; those not named are left set
+ */
+void ble_status_clear(uint32_t mask);
+
+/**
+ * Report an event to the application
+ *
+ * For the stack's own use; sets the given bits of the status register.
+ *
+ * @param mask the bits to set
+ */
+void ble_status_set(uint32_t mask);
+
+/**
  * Initialize the link layer and radio.
  * 
  * @param addr 6-byte random static address, little endian

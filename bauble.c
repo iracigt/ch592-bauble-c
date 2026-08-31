@@ -40,6 +40,10 @@ static void handle_ble_events() {
         printf("connected\n");
     }
 
+    if(status & BLE_STATUS_ENCRYPTED) {
+        printf("encrypted\n");
+    }
+
     if(status & BLE_STATUS_DISCONNECTED) {
         printf("disconnected\n");
     }
@@ -80,7 +84,7 @@ int main()
             Delay_Ms(10);
         }
 
-        printf("tx=%d rx=%d ok=%d(%02x/%d) bad=%d(%02x/%d) to=%d scan=%d creq=%d cseen=%d(%02x/%d crc=%d) | conn %d/%d ev=%d rx=%d miss=%d\n",
+        printf("tx=%d rx=%d ok=%d(%02x/%d) bad=%d(%02x/%d) to=%d scan=%d creq=%d cseen=%d(%02x/%d crc=%d) | conn %d/%d ev=%d rx=%d miss=%d mic=%d\n",
                ble_counters.tx_irqs, ble_counters.rx_irqs,
                ble_counters.rx_crc_ok, ble_counters.last_hdr, ble_counters.last_len,
                ble_counters.rx_crc_bad, ble_counters.bad_hdr, ble_counters.bad_len,
@@ -90,6 +94,6 @@ int main()
                ble_counters.creq_len, ble_counters.creq_crc,
                ble_counters.connects, ble_counters.disconnects,
                ble_counters.conn_events, ble_counters.conn_rx,
-               ble_counters.conn_misses);
+               ble_counters.conn_misses, ble_counters.mic_fails);
     }
 }

@@ -7,6 +7,7 @@
 #include "aes.h"
 #include "ble.h"
 #include "smp.h"
+#include "ccm.h"
 #include "gatt.h"
 
 /// Timer used to schedule the start of each advertising or connection event
@@ -124,6 +125,21 @@ static const uint16_t sca_ppm[] = { 500, 250, 150, 100, 75, 50, 30, 20 };
 
 /// Data PDU we send in each connection event
 static uint8_t data_pdu[2 + CONN_MAX_PAYLOAD] __attribute__((aligned(4)));
+
+/// How far encryption has got
+typedef enum {
+    ENC_OFF,        ///< the connection is in the clear
+    ENC_RSP_SENT,   ///< we answered LL_ENC_REQ; the central encrypts from now
+    ENC_STARTING,   ///< we asked to start; the central has yet to confirm
+    ENC_ON,         ///< both directions are encrypted
+} enc_state_t;
+
+static enc_state_t enc_state;
+static ccm_t conn_ccm;
+
+/// Whether what is loaded in the data PDU has been encrypted already, so that
+/// a retransmission sends the same bytes rather than encrypting them twice
+static bool tx_encrypted;
 
 /// The channels the connection's channel map leaves in use
 static uint8_t used_chans[37];
@@ -460,6 +476,8 @@ static void conn_accept() {
     conn_terminating = false;
     tx_llid = LLID_CONTINUATION;
     tx_len = 0;
+    tx_encrypted = false;
+    enc_state = ENC_OFF;
     // The first connection event is event zero
     conn_event_count = 0xffff;
     conn_widening = conn_widening_for(1);
@@ -494,6 +512,7 @@ static void conn_load_pdu() {
 static void conn_load_control(uint8_t len) {
     tx_llid = LLID_CONTROL;
     tx_len = len;
+    tx_encrypted = false;
 }
 
 /// Build the response to a received LL control PDU into the data PDU
@@ -538,6 +557,52 @@ static void conn_handle_control(uint8_t len) {
             rsp[7] = CONN_MAX_TIME_US & 0xff;
             rsp[8] = CONN_MAX_TIME_US >> 8;
             conn_load_control(9);
+            break;
+
+        case LL_ENC_REQ: {
+            // Opcode, then the key identifiers, then the central's half of
+            // the diversifier and of the initialization vector
+            if(len < 23) break;
+
+            uint8_t ltk[16];
+            if(!smp_get_stk(ltk)) {
+                // Nothing was paired, so there is no key to start with
+                rsp[0] = LL_REJECT_IND;
+                rsp[1] = LL_ERR_PIN_OR_KEY_MISSING;
+                conn_load_control(2);
+                break;
+            }
+
+            // Both halves of each value, ours picked at random, the
+            // central's as it sent them
+            uint8_t skd[16], iv[8], sk[16];
+            memcpy(&skd[0], &req[11], 8);
+            rand_bytes(&skd[8], 8);
+            memcpy(&iv[0], &req[19], 4);
+            rand_bytes(&iv[4], 4);
+
+            ccm_session_key(ltk, skd, sk);
+            ccm_start(&conn_ccm, sk, iv);
+
+            rsp[0] = LL_ENC_RSP;
+            memcpy(&rsp[1], &skd[8], 8);
+            memcpy(&rsp[9], &iv[4], 4);
+            conn_load_control(13);
+
+            // This answer goes out in the clear, but everything the central
+            // sends after receiving it is encrypted
+            enc_state = ENC_RSP_SENT;
+            break;
+        }
+
+        case LL_START_ENC_RSP:
+            if(enc_state != ENC_STARTING) break;
+            // Encrypted, and it checked out, so the central has the same key.
+            // Our answer is the first thing we encrypt.
+            enc_state = ENC_ON;
+            ble_status_set(BLE_STATUS_ENCRYPTED);
+            rsp[0] = LL_START_ENC_RSP;
+            conn_load_control(1);
             break;
 
         case LL_PING_REQ:
@@ -597,6 +662,7 @@ static void l2cap_recv(const uint8_t *frame, uint8_t len) {
     const uint8_t *payload = &frame[L2CAP_HDR_LEN];
     uint8_t *out = &data_pdu[2 + L2CAP_HDR_LEN];
     uint8_t out_max = CONN_MAX_PAYLOAD - L2CAP_HDR_LEN;
+    if(enc_state != ENC_OFF) out_max -= CCM_MIC_LEN;
     uint8_t n = 0;
 
     switch(cid) {
@@ -620,10 +686,13 @@ static void l2cap_recv(const uint8_t *frame, uint8_t len) {
     data_pdu[5] = cid >> 8;
     tx_llid = LLID_START;
     tx_len = L2CAP_HDR_LEN + n;
+    tx_encrypted = false;
 }
 
 bool ble_send_l2cap(uint16_t cid, const uint8_t *data, uint8_t len) {
-    if(len + L2CAP_HDR_LEN > CONN_MAX_PAYLOAD) return false;
+    uint8_t room = CONN_MAX_PAYLOAD - L2CAP_HDR_LEN;
+    if(enc_state != ENC_OFF) room -= CCM_MIC_LEN;
+    if(len > room) return false;
 
     // The connection event that carries this runs from interrupt context and
     // shares the one data PDU, so claim it with interrupts off
@@ -637,6 +706,7 @@ bool ble_send_l2cap(uint16_t cid, const uint8_t *data, uint8_t len) {
         memcpy(&data_pdu[2 + L2CAP_HDR_LEN], data, len);
         tx_llid = LLID_START;
         tx_len = L2CAP_HDR_LEN + len;
+        tx_encrypted = false;
         sent = true;
     }
     __enable_irq();
@@ -729,9 +799,26 @@ static bool conn_on_rx_done(bool crc_ok) {
         conn_sn = nesn;
         tx_llid = LLID_CONTINUATION;
         tx_len = 0;
+        tx_encrypted = false;
     }
 
     if(sn == conn_nesn) {
+        // Empty PDUs are sent in the clear and carry no check; everything
+        // else the central sends is encrypted once it has our LL_ENC_RSP
+        if(enc_state != ENC_OFF && rx_buf[1] != 0) {
+            uint8_t plain_len;
+            if(!ccm_decrypt(&conn_ccm, rx_buf[0], &rx_buf[2], rx_buf[1],
+                            &plain_len)) {
+                // Not from whoever we think we are talking to, or corrupted
+                // past the CRC: leave it unacknowledged and say nothing
+                ble_counters.mic_fails++;
+                conn_load_pdu();
+                rf_set_tx_buf(data_pdu);
+                return true;
+            }
+            rx_buf[1] = plain_len;
+        }
+
         // New data rather than a retransmission; acknowledge it
         conn_nesn = !conn_nesn;
         ble_counters.conn_rx++;
@@ -758,6 +845,21 @@ static bool conn_on_rx_done(bool crc_ok) {
                     break;
             }
         }
+    }
+
+    // Once our LL_ENC_RSP has been acknowledged, ask to start encrypting.
+    // This request is the last thing we send in the clear.
+    if(enc_state == ENC_RSP_SENT && tx_len == 0) {
+        data_pdu[2] = LL_START_ENC_REQ;
+        conn_load_control(1);
+        enc_state = ENC_STARTING;
+    }
+
+    // Everything we send from the confirmation onwards is encrypted, once
+    // each: a retransmission has to be the same bytes as the first attempt
+    if(enc_state == ENC_ON && tx_len != 0 && !tx_encrypted) {
+        tx_len = ccm_encrypt(&conn_ccm, tx_llid, &data_pdu[2], tx_len);
+        tx_encrypted = true;
     }
 
     conn_load_pdu();

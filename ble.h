@@ -33,6 +33,10 @@
 #define LL_CONNECTION_UPDATE_IND    0x00
 #define LL_CHANNEL_MAP_IND          0x01
 #define LL_TERMINATE_IND            0x02
+#define LL_ENC_REQ                  0x03
+#define LL_ENC_RSP                  0x04
+#define LL_START_ENC_REQ            0x05
+#define LL_START_ENC_RSP            0x06
 #define LL_UNKNOWN_RSP              0x07
 #define LL_FEATURE_REQ              0x08
 #define LL_FEATURE_RSP              0x09
@@ -41,7 +45,11 @@
 #define LL_PING_REQ                 0x12
 #define LL_PING_RSP                 0x13
 #define LL_LENGTH_REQ               0x14
+#define LL_REJECT_IND               0x0D
 #define LL_LENGTH_RSP               0x15
+
+/// Link layer error codes
+#define LL_ERR_PIN_OR_KEY_MISSING   0x06
 
 /// Bluetooth Core Specification 5.0
 #define LL_VERSNR                   0x09
@@ -77,6 +85,7 @@ typedef struct {
     uint8_t bad_len;    ///< and its length
     int win_timeouts;   ///< receive windows that closed empty
     int conn_misses;    ///< connection receive windows that closed empty
+    int mic_fails;      ///< encrypted PDUs whose integrity check failed
     int connect_seen;   ///< PDUs of type CONNECT_IND received at all
     uint8_t creq_hdr;   ///< header of the last of those
     uint8_t creq_len;   ///< its length
@@ -97,6 +106,7 @@ extern ble_counters_t ble_counters;
 #define BLE_STATUS_ATT_WRITE        (1u << 2)   ///< a client wrote an attribute
 #define BLE_STATUS_NOTIFY_ENABLED   (1u << 3)   ///< notifications were enabled
 #define BLE_STATUS_NOTIFY_DISABLED  (1u << 4)   ///< and disabled again
+#define BLE_STATUS_ENCRYPTED        (1u << 5)   ///< the link is now encrypted
 
 /// The top bit is reserved to mean that something went wrong: a request the
 /// stack had to drop, or a peer that asked for something it cannot have

@@ -17,12 +17,19 @@ tightening, since the lead is paid as receive time on every connection event.
 to keep listening. Any packet in the advertising receive window therefore ends
 it, including another device's traffic and noise that fails CRC.
 
-## Pairing stops at encryption
+## Pairing is Just Works only, and nothing is kept
 
-Legacy Just Works pairing runs to the end of the SMP exchange and settles on a
-short term key. The central then sends `LL_ENC_REQ`, which gets
-`LL_UNKNOWN_RSP`, so pairing fails there. LL encryption and AES-CCM on the data
-path are the remaining work.
+Legacy pairing with a temporary key of zero, so there is no protection against
+a man in the middle. Bonding is declined, so the key is thrown away with the
+connection and a reconnection runs in the clear until the central pairs again.
+LE Secure Connections needs P-256, which the hardware does not help with.
+
+## Encrypted frames have four bytes less room
+
+The check takes four of the twenty-seven payload bytes, so an ATT response is
+capped at nineteen bytes once the link is encrypted rather than the twenty-three
+the MTU promises. Nothing the server holds is that large yet. Fragmenting
+L2CAP frames across data PDUs is the real fix.
 
 ## Requests that arrive too early are dropped
 

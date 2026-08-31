@@ -103,6 +103,16 @@ void rf_start_rx();
  */
 void rf_cancel();
 
+/**
+ * Get the signal strength of the most recent reception
+ *
+ * Sampled by the driver on every reception, whether or not the CRC checked
+ * out, and valid until the next one.
+ *
+ * @return the received signal strength, in dBm
+ */
+int8_t rf_last_rssi();
+
 /* --- Callbacks, implemented by the link layer (ble.c) --- */
 
 /**

@@ -4,6 +4,7 @@
 
 #include "ch32fun.h"
 #include "rf.h"
+#include "aes.h"
 #include "ble.h"
 #include "gatt.h"
 
@@ -824,6 +825,10 @@ bool rf_on_tx_done() {
 }
 
 bool rf_on_rx_done(bool crc_ok) {
+    // No entropy source has been found on this part yet; the noise in the
+    // signal strength is what stands in for one
+    rand_mix(rf_last_rssi());
+
     ble_counters.rx_irqs++;
     switch(ll_state) {
         case LL_STATE_ADVERTISING: return adv_on_rx_done(crc_ok);

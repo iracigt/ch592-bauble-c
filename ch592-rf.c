@@ -280,6 +280,13 @@ void rf_cancel() {
 	LL->LL0 |= LL_STOP;
 }
 
+/// Signal strength of the last packet received, in dBm
+static volatile int8_t rx_rssi = 0;
+
+int8_t rf_last_rssi() {
+    return rx_rssi;
+}
+
 __HIGH_CODE
 __INTERRUPT
 void LLE_IRQHandler() {
@@ -305,7 +312,7 @@ void LLE_IRQHandler() {
 
     // RX completion
     if (irqs & ((1<<1) | (1<<2))) {
-        int8_t rx_rssi = BB->RSSI >> 15;
+        rx_rssi = BB->RSSI >> 15;
         bool crc_ok = !(BB->BBSTATUS & BB_IRQ_CRC_FAIL);
         BB->BBSTATUS = BB_IRQ_CRC_FAIL; // sticky, so clear it for the next one
         bool do_tx = rf_on_rx_done(crc_ok);

@@ -5,6 +5,17 @@
 
 #include "ch32fun.h"
 
+/// Bring-up instrumentation: pulse PA9 high for the duration of LLE_IRQHandler
+#define RF_ISR_TRACE 1
+#if RF_ISR_TRACE
+#define RF_TRACE_PIN PA9
+#define RF_TRACE_HIGH() (R32_PA_SET = RF_TRACE_PIN)
+#define RF_TRACE_LOW()  (R32_PA_CLR = RF_TRACE_PIN)
+#else
+#define RF_TRACE_HIGH()
+#define RF_TRACE_LOW()
+#endif
+
 /// BLE channel to RF channel LUT
 static const uint8_t channel_map[] = {1,2,3,4,5,6,7,8,9,10,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,0,11,39};
 
@@ -202,6 +213,10 @@ static void phy_init() {
 }
 
 void rf_init() {
+#if RF_ISR_TRACE
+    funPinMode(RF_TRACE_PIN, GPIO_ModeOut_PP_5mA);
+    RF_TRACE_LOW();
+#endif
     dev_init(LL_TX_POWER_0_DBM);
     rf_tune();
     phy_init();
@@ -247,7 +262,6 @@ void rf_start_tx() {
     BB->CTRL_CFG = DEVSETMODE_ON;
     RF->RF2 |= 0x330000;
     LL->CTRL_MOD = 0x30000 | DEVMODE_TX;
-	for( int timeout = Ticks_from_Us(100); !(RF->RF26 & 0x1000000) && timeout >= 0; timeout-- );
 
     BB->CTRL_CFG = CTRL_CFG_PHY_1M;
     BB->CTRL_CFG |= CTRL_CFG_START_TX;
@@ -263,7 +277,6 @@ void rf_start_rx() {
     BB->CTRL_CFG = DEVSETMODE_ON;
     RF->RF2 |= 0x330000;
     LL->CTRL_MOD = 0x30000 | DEVMODE_RX;
-	for( int timeout = Ticks_from_Us(100); !(RF->RF26 & 0x1000000) && timeout >= 0; timeout-- );
 
     BB->CTRL_CFG = CTRL_CFG_PHY_1M;
     BB->CTRL_TX |= (1 << 1);
@@ -275,7 +288,6 @@ void rf_start_rx() {
 void rf_cancel() {
     BB->CTRL_CFG = DEVSETMODE_OFF;
 	LL->CTRL_MOD = 0x30000;
-    RF->RF2 &= 0xffcdffff;
     LL->CTRL_MOD &= CTRL_MOD_RFSTOP;
 	LL->LL0 |= LL_STOP;
 }
@@ -290,6 +302,7 @@ int8_t rf_last_rssi() {
 __HIGH_CODE
 __INTERRUPT
 void LLE_IRQHandler() {
+    RF_TRACE_HIGH();
 
     uint32_t status = LL->LLSTATUS;
     uint32_t mask = LL->LLINT_EN;
@@ -346,4 +359,6 @@ void LLE_IRQHandler() {
     if(irqs & LL_IRQ_TMR4) {
         rf_on_timer(4);
     }
+
+    RF_TRACE_LOW();
 }

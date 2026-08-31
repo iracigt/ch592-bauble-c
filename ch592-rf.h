@@ -192,12 +192,12 @@ typedef struct {
 #define CTRL_MOD            LL20
 #define CTRL_MOD_RFSTOP     0xfffff8ff
 
-#define LLTMRn                LL25
-#define LLTMR0                LL25
-#define LLTMR1                LL26
-#define LLTMR2                LL27
-#define LLTMR3                LL28
-#define LLTMR4                LL29
+#define LLTMRn              LL25
+#define LLTMR0              LL25
+#define LLTMR1              LL26
+#define LLTMR2              LL27
+#define LLTMR3              LL28
+#define LLTMR4              LL29
 #define TXBUF               LL30
 #define RXBUF               LL31
 

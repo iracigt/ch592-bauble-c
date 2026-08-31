@@ -53,3 +53,13 @@ random values it commits to are guessable.
 `ble_counters_t` has grown a set of counters that exist only for debugging
 (`rx_crc_ok`/`bad`, `last_hdr`, `win_timeouts`, `connect_seen`, `conn_misses`).
 They should go once the stack is trusted.
+
+## The RF2 enable bits are unexplained
+
+`rf_start_tx()` and `rf_start_rx()` set `RF->RF2 |= 0x330000` (bits 16, 17, 20,
+21) because `rf_cancel()` clears them with `RF2 &= 0xffcdffff` before every
+operation. Dropping the re-set was measured A-B-A: with it the adapter finds us
+at -52 dBm, without it neither a scanner nor a sniffer sees anything in 35 s,
+while the link layer keeps running unchanged (same interrupt widths, same
+advertising interval). So the bits act somewhere in the radio path alone. What
+each of the four does, and whether all four are needed, is unknown.

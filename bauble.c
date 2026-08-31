@@ -1,5 +1,6 @@
 #include "ch32fun.h"
 #include "ble.h"
+#include "gatt.h"
 #include <stdio.h>
 
 #define LED_PIN PA8
@@ -28,6 +29,12 @@ void blink(int n) {
     }
 }
 
+
+/// A client writing the state characteristic turns the LED on or off
+void gatt_on_write(uint16_t handle, const uint8_t *data, uint8_t len) {
+    if(handle != GATT_HANDLE_STATE || len < 1) return;
+    funDigitalWrite(LED_PIN, data[0] ? LED_ON : LED_OFF);
+}
 
 int main()
 {

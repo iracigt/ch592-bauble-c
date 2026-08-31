@@ -1,0 +1,12 @@
+{
+    "C_Cpp.default.compilerPath": "/usr/bin/riscv64-elf-gcc",
+    "C_Cpp.default.compileCommands": "${workspaceFolder}/compile_commands.json",
+    "clangd.arguments": [
+        "--query-driver=/usr/bin/riscv64-elf-gcc",
+        "--header-insertion=never"
+    ],
+    "files.associations": {
+        "*.h": "c",
+        "ch32fun.h": "c",
+    }
+}

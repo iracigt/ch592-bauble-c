@@ -1,0 +1,30 @@
+{
+    "version": 4,
+    "configurations": [
+        {
+            "name": "ch32fun CH592",
+            "includePath": [
+                "${workspaceFolder}/**",
+                "${workspaceFolder}/../ch32fun/master/ch32fun",
+                "/usr/lib/gcc/riscv64-elf/15.2.0/include"
+            ],
+            "defines": [
+                "CH59x=1",
+                "CH5xx",
+                "MCU_PACKAGE=2",
+                "__riscv",
+                "__riscv_xlen=32"
+            ],
+            "compilerPath": "/usr/bin/riscv64-elf-gcc",
+            "compilerArgs": [
+                "-march=rv32imac",
+                "-mabi=ilp32"
+            ],
+            "cStandard": "gnu11",
+            "intelliSenseMode": "linux-gcc-arm",
+            "forcedInclude": [
+                "${workspaceFolder}/funconfig.h"
+            ]
+        }
+    ]
+}

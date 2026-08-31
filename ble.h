@@ -1,0 +1,81 @@
+#ifndef __BLE_H__
+#define __BLE_H__
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#define ADV_ADDRESS 0x8E89BED6
+#define ADV_CRCINIT 0x555555
+
+/// PDU types (advertising channel)
+#define PDU_ADV_IND         0x0
+#define PDU_ADV_DIRECT_IND  0x1
+#define PDU_ADV_NONCONN_IND 0x2
+#define PDU_SCAN_REQ        0x3
+#define PDU_SCAN_RSP        0x4
+#define PDU_CONNECT_IND     0x5
+#define PDU_ADV_SCAN_IND    0x6
+
+/// Header flags
+#define PDU_TXADD_RANDOM    (1 << 6)
+#define PDU_RXADD_RANDOM    (1 << 7)
+
+/// AD types
+#define AD_FLAGS            0x01
+#define AD_NAME_SHORT       0x08
+#define AD_NAME_COMPLETE    0x09
+#define AD_MANUFACTURER     0xFF
+
+#define ADV_FLAGS_LE_GENERAL_DISC   0x02
+#define ADV_FLAGS_BR_EDR_NOT_SUP    0x04
+
+/// Advertising channel indices
+#define ADV_CHAN_37 37
+#define ADV_CHAN_38 38
+#define ADV_CHAN_39 39
+
+typedef struct {
+    int tx_irqs;
+    int rx_irqs;
+    int timer_irqs;
+    int adv_sent;
+} ble_counters_t;
+
+extern ble_counters_t ble_counters;
+
+/**
+ * Initialize the link layer and radio.
+ * 
+ * @param addr 6-byte random static address, little endian
+ */
+void ble_init(const uint8_t addr[6]);
+
+/**
+ * Set the advertising payload (the AD structures)
+ * 
+ * @param data AD structures, at most 31 bytes
+ * @param len length of data
+ */
+void ble_set_adv_data(const uint8_t *data, uint8_t len);
+
+/**
+ * Set the scan response payload (the AD structures)
+ * 
+ * @param data AD structures, at most 31 bytes
+ * @param len length of data
+ */
+void ble_set_scan_rsp_data(const uint8_t *data, uint8_t len);
+
+/**
+ * Begin advertising
+ * 
+ * @param interval_us advertising interval, in microseconds
+ */
+void ble_adv_start(uint32_t interval_us);
+
+/**
+ * Stop advertising
+ */
+void ble_adv_stop();
+
+#endif

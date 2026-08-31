@@ -80,8 +80,12 @@ int main()
             Delay_Ms(10);
         }
 
-        printf("IRQs: tx = %6d rx = %6d tmr = %6d | conn: %d/%d events = %6d rx = %6d\n",
-               ble_counters.tx_irqs, ble_counters.rx_irqs, ble_counters.timer_irqs,
+        printf("tx=%d rx=%d ok=%d(%02x/%d) bad=%d(%02x/%d) to=%d scan=%d creq=%d | conn %d/%d ev=%d rx=%d\n",
+               ble_counters.tx_irqs, ble_counters.rx_irqs,
+               ble_counters.rx_crc_ok, ble_counters.last_hdr, ble_counters.last_len,
+               ble_counters.rx_crc_bad, ble_counters.bad_hdr, ble_counters.bad_len,
+               ble_counters.win_timeouts,
+               ble_counters.scan_reqs, ble_counters.conn_reqs,
                ble_counters.connects, ble_counters.disconnects,
                ble_counters.conn_events, ble_counters.conn_rx);
     }

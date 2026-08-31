@@ -222,6 +222,9 @@ void ble_set_scan_rsp_data(const uint8_t *data, uint8_t len) {
 static void adv_tx_current() {
     ble_counters.adv_sent++;
     adv_stage = ADV_STAGE_IND;
+    // Clear the header so a failed reception cannot show the last one's
+    rx_buf[0] = 0;
+    rx_buf[1] = 0;
     rf_set_chan(adv_chans[adv_chan_idx]);
     rf_set_tx_buf(adv_pdu);
     rf_start_tx();
@@ -298,9 +301,21 @@ static bool adv_on_tx_done() {
 }
 
 static bool adv_on_rx_done(bool crc_ok) {
+    if(crc_ok) {
+        ble_counters.rx_crc_ok++;
+        ble_counters.last_hdr = rx_buf[0];
+        ble_counters.last_len = rx_buf[1];
+    }
+    else {
+        ble_counters.rx_crc_bad++;
+        ble_counters.bad_hdr = rx_buf[0];
+        ble_counters.bad_len = rx_buf[1];
+    }
+
     if(crc_ok && is_scan_req_for_us()) {
         // Turning around sends this T_IFS after the SCAN_REQ
         rf_clear_timer(TIMER_RX_WINDOW);
+        ble_counters.scan_reqs++;
         adv_stage = ADV_STAGE_SCAN_RSP;
         rf_set_tx_buf(scan_rsp_pdu);
         return true;
@@ -308,6 +323,7 @@ static bool adv_on_rx_done(bool crc_ok) {
 
     if(crc_ok && is_connect_ind_for_us()) {
         // Connection requested; the advertising event ends here
+        ble_counters.conn_reqs++;
         conn_accept();
         return false;
     }
@@ -325,6 +341,7 @@ static void adv_on_timer(uint8_t timer) {
 
         case TIMER_RX_WINDOW:
             // No SCAN_REQ arrived; shut the receiver down and carry on
+            ble_counters.win_timeouts++;
             rf_cancel();
             adv_advance();
             break;

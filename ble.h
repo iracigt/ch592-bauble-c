@@ -72,6 +72,15 @@ typedef struct {
     int disconnects;
     int conn_events;
     int conn_rx;
+    int rx_crc_ok;      ///< receptions that passed CRC
+    int scan_reqs;      ///< SCAN_REQs addressed to us
+    int conn_reqs;      ///< CONNECT_INDs addressed to us
+    uint8_t last_hdr;   ///< header of the last PDU received with a good CRC
+    uint8_t last_len;   ///< and its length
+    int rx_crc_bad;     ///< receptions that failed CRC
+    uint8_t bad_hdr;    ///< header of the last of those
+    uint8_t bad_len;    ///< and its length
+    int win_timeouts;   ///< receive windows that closed empty
 } ble_counters_t;
 
 extern ble_counters_t ble_counters;

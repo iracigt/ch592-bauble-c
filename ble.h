@@ -39,6 +39,7 @@ typedef struct {
     int rx_irqs;
     int timer_irqs;
     int adv_sent;
+    int connects;
 } ble_counters_t;
 
 extern ble_counters_t ble_counters;

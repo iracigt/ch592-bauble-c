@@ -12,16 +12,19 @@
 /// Timer used to bound the receive window following an advertising PDU
 #define TIMER_RX_WINDOW 1
 
+/// Time on the air of a PDU with a payload of len bytes, in microseconds:
+/// preamble, access address, header, payload and CRC, at 1 us per bit
+#define PDU_AIR_TIME_US(len) (8 * (1 + 4 + 2 + (len) + 3))
+
 /// How long to hold the receive window open after an advertising PDU.
-/// Long enough for the T_IFS gap plus a whole SCAN_REQ on the air
-/// (preamble, access address, 14 byte PDU and CRC, at 1 us per bit),
-/// with margin for the responder's clock accuracy.
-#define ADV_RX_WINDOW_US (RF_T_IFS + 8 * (1 + 4 + 2 + 12 + 3) + 50)
+/// Long enough for the T_IFS gap plus a whole CONNECT_IND on the air, the
+/// longest reply we accept, with margin for the initiator's clock accuracy.
+#define ADV_RX_WINDOW_US (RF_T_IFS + PDU_AIR_TIME_US(34) + 50)
 
 /// Advertising channels, visited in order each advertising event
 static const uint8_t adv_chans[] = { ADV_CHAN_37, ADV_CHAN_38, ADV_CHAN_39 };
 
-/// ADV_SCAN_IND PDU: 2 byte header, 6 byte AdvA, up to 31 bytes of AdvData
+/// ADV_IND PDU: 2 byte header, 6 byte AdvA, up to 31 bytes of AdvData
 static uint8_t adv_pdu[2 + 6 + 31] __attribute__((aligned(4)));
 
 /// SCAN_RSP PDU, same layout as the advertising PDU
@@ -52,7 +55,7 @@ void ble_init(const uint8_t addr[6]) {
 
     memcpy(own_addr, addr, 6);
 
-    adv_pdu[0] = PDU_ADV_SCAN_IND | PDU_TXADD_RANDOM;
+    adv_pdu[0] = PDU_ADV_IND | PDU_TXADD_RANDOM;
     adv_pdu[1] = 6;
     memcpy(&adv_pdu[2], addr, 6);
 
@@ -88,7 +91,7 @@ static void adv_tx_current() {
     rf_start_tx();
     // Nothing closes the window on its own, so bound it here. The timer runs
     // from the start of the transmission, so it has to cover that too.
-    rf_set_timer(TIMER_RX_WINDOW, (2 + adv_pdu[1]) * 8 + ADV_RX_WINDOW_US);
+    rf_set_timer(TIMER_RX_WINDOW, PDU_AIR_TIME_US(adv_pdu[1]) + ADV_RX_WINDOW_US);
 }
 
 /// Move on to the next advertising channel, or schedule the next event

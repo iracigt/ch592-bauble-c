@@ -22,6 +22,12 @@
 /// longest reply we accept, with margin for the initiator's clock accuracy.
 #define ADV_RX_WINDOW_US (RF_T_IFS + PDU_AIR_TIME_US(34) + 50)
 
+/// Gap between the channels of one advertising event, in microseconds
+///
+/// The spec allows up to 10 ms; this only has to be long enough for the
+/// anchor timer to take us back out of the completion callback.
+#define ADV_CHAN_GAP_US 200
+
 /// The unit of the connection timing fields in a CONNECT_IND, in microseconds
 #define CONN_UNIT_US 1250
 
@@ -233,13 +239,18 @@ static void adv_tx_current() {
     rf_set_timer(TIMER_RX_WINDOW, PDU_AIR_TIME_US(adv_pdu[1]) + ADV_RX_WINDOW_US);
 }
 
-/// Move on to the next advertising channel, or schedule the next event
+/// Move on to the next advertising channel, or schedule the next event.
+///
+/// This only ever arms the anchor timer; the radio is started from there. Two
+/// of the three callers are completion callbacks, which may not start the
+/// radio -- a transmission started from one is cancelled again the moment the
+/// callback returns.
 static void adv_advance() {
     rf_clear_timer(TIMER_RX_WINDOW);
     adv_chan_idx++;
     if(adv_chan_idx < sizeof(adv_chans)) {
-        // Next channel of this advertising event, back to back
-        adv_tx_current();
+        // Next channel of this advertising event, as soon as we can
+        rf_set_timer(TIMER_ANCHOR, ADV_CHAN_GAP_US);
     }
     else {
         // Event complete; wait out the interval before the next one

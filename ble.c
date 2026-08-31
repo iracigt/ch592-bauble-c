@@ -45,6 +45,17 @@
 /// and the uncertainty in when we take a packet to have ended
 #define CONN_WIN_MARGIN_US 30
 
+/// How early the receiver has to be told to start, in microseconds
+///
+/// Neither the anchor timer's interrupt nor rf_start_rx() is instantaneous:
+/// the interrupt is taken, this file's code runs out of flash, and the radio
+/// takes its time coming up. The receiver has to be listening before the
+/// central's packet begins or its preamble is missed and nothing is received
+/// at all. Measured on the bench: a 400 us lead still misses every event
+/// after the first, 1000 us misses none. The window is widened by twice this,
+/// since it opens early by the same amount.
+#define CONN_RX_LEAD_US 1000
+
 /// Air time quoted in an LL_LENGTH_RSP: the spec's minimum, which is a
 /// 27 byte payload plus the 4 byte MIC an encrypted link would carry
 #define CONN_MAX_TIME_US 328
@@ -459,8 +470,8 @@ static void conn_accept() {
     // offset after the end of the CONNECT_IND, which is where we are now.
     // Listening starts a window's width before that.
     rf_clear_timer(TIMER_RX_WINDOW);
-    rf_set_timer(TIMER_ANCHOR,
-                 CONN_WIN_DELAY_US + conn.win_offset_us - conn_widening);
+    rf_set_timer(TIMER_ANCHOR, CONN_WIN_DELAY_US + conn.win_offset_us
+                               - conn_widening - CONN_RX_LEAD_US);
 }
 
 /// Refresh the header of the data PDU with the current sequence numbers. The
@@ -680,7 +691,8 @@ static void conn_start_event() {
     // Nominal timing until the central's packet tells us where the anchor
     // really was. Both timers run from here, the start of the window.
     rf_set_timer(TIMER_ANCHOR, conn.interval_us);
-    conn_rx_window_us = 2 * conn_widening + PDU_AIR_TIME_US(CONN_MAX_PAYLOAD);
+    conn_rx_window_us = 2 * conn_widening + 2 * CONN_RX_LEAD_US
+                        + PDU_AIR_TIME_US(CONN_MAX_PAYLOAD);
     if(conn_win_open) {
         conn_rx_window_us += conn.win_size_us;
         conn_win_open = false;
@@ -702,7 +714,8 @@ static bool conn_on_rx_done(bool crc_ok) {
         conn_widening = conn_widening_for(1);
         rf_clear_timer(TIMER_RX_WINDOW);
         rf_set_timer(TIMER_ANCHOR, conn.interval_us
-                     - PDU_AIR_TIME_US(rx_buf[1]) - conn_widening);
+                     - PDU_AIR_TIME_US(rx_buf[1]) - conn_widening
+                     - CONN_RX_LEAD_US);
     }
 
     bool sn = (rx_buf[0] >> 3) & 1;
@@ -775,6 +788,7 @@ static void conn_on_timer(uint8_t timer) {
 
         case TIMER_RX_WINDOW:
             rf_cancel();
+            ble_counters.conn_misses++;
             if(conn_synced) {
                 // The event is simply over; the anchor is already scheduled
                 break;

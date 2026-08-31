@@ -29,6 +29,26 @@
 #define ADV_FLAGS_LE_GENERAL_DISC   0x02
 #define ADV_FLAGS_BR_EDR_NOT_SUP    0x04
 
+/// LL control PDU opcodes
+#define LL_CONNECTION_UPDATE_IND    0x00
+#define LL_CHANNEL_MAP_IND          0x01
+#define LL_TERMINATE_IND            0x02
+#define LL_UNKNOWN_RSP              0x07
+#define LL_FEATURE_REQ              0x08
+#define LL_FEATURE_RSP              0x09
+#define LL_VERSION_IND              0x0C
+#define LL_PERIPHERAL_FEATURE_REQ   0x0E
+#define LL_PING_REQ                 0x12
+#define LL_PING_RSP                 0x13
+#define LL_LENGTH_REQ               0x14
+#define LL_LENGTH_RSP               0x15
+
+/// Bluetooth Core Specification 5.0
+#define LL_VERSNR                   0x09
+
+/// Company identifier used in LL_VERSION_IND (0xFFFF is the unassigned value)
+#define LL_COMPANY_ID               0xFFFF
+
 /// Advertising channel indices
 #define ADV_CHAN_37 37
 #define ADV_CHAN_38 38

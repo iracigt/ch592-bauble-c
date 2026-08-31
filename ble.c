@@ -38,6 +38,13 @@
 /// and the uncertainty in when we take a packet to have ended
 #define CONN_WIN_MARGIN_US 30
 
+/// Air time quoted in an LL_LENGTH_RSP: the spec's minimum, which is a
+/// 27 byte payload plus the 4 byte MIC an encrypted link would carry
+#define CONN_MAX_TIME_US 328
+
+/// How long after dropping a connection to resume advertising
+#define CONN_CLOSE_DELAY_US 1000
+
 /// LLID field of a data PDU header
 #define LLID_CONTINUATION   0x01
 #define LLID_START          0x02
@@ -102,6 +109,9 @@ static uint8_t num_used_chans;
 /// Channel selection algorithm #1 carries the last unmapped channel forward
 static uint8_t last_unmapped_chan;
 
+/// The channel chosen for the connection event now in progress
+static uint8_t conn_chan;
+
 /// Connection events since we last heard from the central
 static uint32_t conn_missed;
 
@@ -118,9 +128,33 @@ static bool conn_sn, conn_nesn;
 /// True once the central has been heard from in this connection event
 static bool conn_synced;
 
-/// True until the first connection event has been run, which is the only one
-/// with a transmit window around its anchor point
-static bool conn_first_event;
+/// True when the next receive window is a transmit window, wider than usual:
+/// the first event of the connection, and the first after an update
+static bool conn_win_open;
+
+/// The connection event counter, as the central counts it
+static uint16_t conn_event_count;
+
+/// Set to run the instant event's receive window rather than a normal one,
+/// when a connection update has just moved it
+static bool conn_resume_event;
+
+/// What is loaded in the data PDU, held until the central acknowledges it
+static uint8_t tx_llid;
+static uint8_t tx_len;
+
+/// A channel map or connection update the central has scheduled, to be
+/// applied at the connection event with the matching counter
+static bool chan_map_pending;
+static uint16_t chan_map_instant;
+static uint8_t chan_map_next[5];
+static bool update_pending;
+static uint16_t update_instant;
+static conn_params_t update_params;
+
+/// Set when the central has terminated the connection, so that we drop it
+/// once our acknowledgement has gone out
+static bool conn_terminating;
 
 static uint32_t adv_interval;
 static uint8_t adv_chan_idx;
@@ -302,17 +336,18 @@ static uint32_t conn_widening_for(uint32_t events) {
     return (conn.interval_us / 1000) * ppm * events / 1000 + CONN_WIN_MARGIN_US;
 }
 
-/// Drop the connection and go back to advertising
+/// Drop the connection and go back to advertising. Advertising restarts from
+/// the anchor timer rather than from here, so that this is safe to call from
+/// a completion callback, where the radio may not be started.
 static void conn_close() {
     ble_counters.disconnects++;
-    rf_clear_timer(TIMER_ANCHOR);
     rf_clear_timer(TIMER_RX_WINDOW);
     rf_cancel();
     rf_set_access_addr(ADV_ADDRESS);
     rf_set_crcinit(ADV_CRCINIT);
     ll_state = LL_STATE_ADVERTISING;
     adv_chan_idx = 0;
-    adv_tx_current();
+    rf_set_timer(TIMER_ANCHOR, CONN_CLOSE_DELAY_US);
 }
 
 /// Take up the connection described by the CONNECT_IND in rx_buf
@@ -342,7 +377,15 @@ static void conn_accept() {
     conn_sn = false;
     conn_nesn = false;
     conn_missed = 0;
-    conn_first_event = true;
+    conn_win_open = true;
+    conn_resume_event = false;
+    chan_map_pending = false;
+    update_pending = false;
+    conn_terminating = false;
+    tx_llid = LLID_CONTINUATION;
+    tx_len = 0;
+    // The first connection event is event zero
+    conn_event_count = 0xffff;
     conn_widening = conn_widening_for(1);
 
     ll_state = LL_STATE_CONNECTED;
@@ -356,24 +399,147 @@ static void conn_accept() {
                  CONN_WIN_DELAY_US + conn.win_offset_us - conn_widening);
 }
 
-/// Fill in the header of the data PDU we are about to send. The payload and
-/// its length are left to the caller; an empty PDU is a valid acknowledgement
-static void conn_set_pdu_header(uint8_t llid) {
-    data_pdu[0] = llid | (conn_nesn << 2) | (conn_sn << 3);
+/// Refresh the header of the data PDU with the current sequence numbers. The
+/// payload is whatever is loaded, which is an empty PDU unless a control
+/// response is waiting to be acknowledged.
+static void conn_load_pdu() {
+    data_pdu[0] = tx_llid | (conn_nesn << 2) | (conn_sn << 3);
+    data_pdu[1] = tx_len;
+}
+
+/// Load a control PDU of the given payload length for transmission
+static void conn_load_control(uint8_t len) {
+    tx_llid = LLID_CONTROL;
+    tx_len = len;
+}
+
+/// Build the response to a received LL control PDU into the data PDU
+static void conn_handle_control(uint8_t len) {
+    if(len < 1) return;
+    const uint8_t *req = &rx_buf[2];
+    uint8_t *rsp = &data_pdu[2];
+
+    switch(req[0]) {
+        case LL_TERMINATE_IND:
+            // Acknowledge, then drop the connection once that has gone out
+            conn_terminating = true;
+            break;
+
+        case LL_FEATURE_REQ:
+        case LL_PERIPHERAL_FEATURE_REQ:
+            // We support none of the optional features
+            rsp[0] = LL_FEATURE_RSP;
+            memset(&rsp[1], 0, 8);
+            conn_load_control(9);
+            break;
+
+        case LL_VERSION_IND:
+            rsp[0] = LL_VERSION_IND;
+            rsp[1] = LL_VERSNR;
+            rsp[2] = LL_COMPANY_ID & 0xff;
+            rsp[3] = LL_COMPANY_ID >> 8;
+            rsp[4] = 0;
+            rsp[5] = 0;
+            conn_load_control(6);
+            break;
+
+        case LL_LENGTH_REQ:
+            // We neither send nor accept more than the default packet length
+            rsp[0] = LL_LENGTH_RSP;
+            rsp[1] = CONN_MAX_PAYLOAD;
+            rsp[2] = 0;
+            rsp[3] = CONN_MAX_TIME_US & 0xff;
+            rsp[4] = CONN_MAX_TIME_US >> 8;
+            rsp[5] = CONN_MAX_PAYLOAD;
+            rsp[6] = 0;
+            rsp[7] = CONN_MAX_TIME_US & 0xff;
+            rsp[8] = CONN_MAX_TIME_US >> 8;
+            conn_load_control(9);
+            break;
+
+        case LL_PING_REQ:
+            rsp[0] = LL_PING_RSP;
+            conn_load_control(1);
+            break;
+
+        case LL_CHANNEL_MAP_IND:
+            if(len < 8) break;
+            memcpy(chan_map_next, &req[1], 5);
+            chan_map_instant = req[6] | (req[7] << 8);
+            chan_map_pending = true;
+            break;
+
+        case LL_CONNECTION_UPDATE_IND:
+            if(len < 12) break;
+            update_params = conn;
+            update_params.win_size_us = req[1] * CONN_UNIT_US;
+            update_params.win_offset_us = (req[2] | (req[3] << 8)) * CONN_UNIT_US;
+            update_params.interval_us = (req[4] | (req[5] << 8)) * CONN_UNIT_US;
+            update_params.latency = req[6] | (req[7] << 8);
+            update_params.timeout_us = (req[8] | (req[9] << 8)) * 10000;
+            update_instant = req[10] | (req[11] << 8);
+            update_pending = true;
+            break;
+
+        case LL_FEATURE_RSP:
+        case LL_LENGTH_RSP:
+        case LL_PING_RSP:
+        case LL_UNKNOWN_RSP:
+            // Answers to things we never asked; nothing to say back
+            break;
+
+        default:
+            rsp[0] = LL_UNKNOWN_RSP;
+            rsp[1] = req[0];
+            conn_load_control(2);
+            break;
+    }
 }
 
 /// Open the receive window of a connection event
 static void conn_start_event() {
-    ble_counters.conn_events++;
+    if(conn_resume_event) {
+        // Second entry for the instant event of a connection update, whose
+        // window an update moved; the channel is already chosen
+        conn_resume_event = false;
+    }
+    else {
+        ble_counters.conn_events++;
+        conn_event_count++;
+
+        if(chan_map_pending && conn_event_count == chan_map_instant) {
+            memcpy(conn.chan_map, chan_map_next, 5);
+            conn_build_chan_list();
+            chan_map_pending = false;
+        }
+
+        conn_chan = conn_next_chan();
+
+        if(update_pending && conn_event_count == update_instant) {
+            // The updated parameters take effect from this event, whose
+            // window starts a fixed delay and the new offset after the
+            // anchor we are sitting a widening short of
+            uint32_t delay = conn_widening + CONN_WIN_DELAY_US;
+            conn = update_params;
+            update_pending = false;
+            conn_win_open = true;
+            conn_widening = conn_widening_for(1);
+            conn_resume_event = true;
+            rf_clear_timer(TIMER_RX_WINDOW);
+            rf_set_timer(TIMER_ANCHOR,
+                         delay + conn.win_offset_us - conn_widening);
+            return;
+        }
+    }
+
     conn_synced = false;
 
-    rf_set_chan(conn_next_chan());
+    rf_set_chan(conn_chan);
     rf_set_access_addr(conn.access_addr);
     rf_set_crcinit(conn.crc_init);
 
-    // Ready an empty PDU in case the central's packet needs nothing more
-    conn_set_pdu_header(LLID_CONTINUATION);
-    data_pdu[1] = 0;
+    // Ready whatever we owe the central, an empty PDU if nothing
+    conn_load_pdu();
     rf_set_tx_buf(data_pdu);
     rf_set_rx_buf(rx_buf);
     rf_start_rx();
@@ -382,9 +548,9 @@ static void conn_start_event() {
     // really was. Both timers run from here, the start of the window.
     rf_set_timer(TIMER_ANCHOR, conn.interval_us);
     conn_rx_window_us = 2 * conn_widening + PDU_AIR_TIME_US(CONN_MAX_PAYLOAD);
-    if(conn_first_event) {
+    if(conn_win_open) {
         conn_rx_window_us += conn.win_size_us;
-        conn_first_event = false;
+        conn_win_open = false;
     }
     rf_set_timer(TIMER_RX_WINDOW, conn_rx_window_us);
 }
@@ -410,24 +576,36 @@ static bool conn_on_rx_done(bool crc_ok) {
     bool nesn = (rx_buf[0] >> 2) & 1;
 
     if(nesn != conn_sn) {
-        // Our last PDU was acknowledged, so the next one is a new one
+        // What we sent was acknowledged, so we need not hold on to it
         conn_sn = nesn;
+        tx_llid = LLID_CONTINUATION;
+        tx_len = 0;
     }
 
     if(sn == conn_nesn) {
         // New data rather than a retransmission; acknowledge it
         conn_nesn = !conn_nesn;
         ble_counters.conn_rx++;
+
+        // Only answer once the last answer is off our hands. A central will
+        // not ask again before acknowledging, so this only drops requests
+        // that were out of turn anyway.
+        if((rx_buf[0] & 0x03) == LLID_CONTROL && tx_len == 0) {
+            conn_handle_control(rx_buf[1]);
+        }
     }
 
-    // Reply with an empty PDU carrying the updated sequence numbers
-    conn_set_pdu_header(LLID_CONTINUATION);
-    data_pdu[1] = 0;
+    conn_load_pdu();
     rf_set_tx_buf(data_pdu);
     return true;
 }
 
 static bool conn_on_tx_done() {
+    if(conn_terminating) {
+        conn_close();
+        return false;
+    }
+
     bool more_data = (rx_buf[0] >> 4) & 1;
     if(!more_data) {
         // Neither side has anything else to say this connection event

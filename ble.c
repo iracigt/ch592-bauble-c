@@ -5,6 +5,7 @@
 #include "ch32fun.h"
 #include "rf.h"
 #include "ble.h"
+#include "gatt.h"
 
 /// Timer used to schedule the start of each advertising or connection event
 #define TIMER_ANCHOR 0
@@ -44,6 +45,9 @@
 
 /// How long after dropping a connection to resume advertising
 #define CONN_CLOSE_DELAY_US 1000
+
+/// L2CAP header: a two byte length and a two byte channel identifier
+#define L2CAP_HDR_LEN 4
 
 /// LLID field of a data PDU header
 #define LLID_CONTINUATION   0x01
@@ -496,6 +500,72 @@ static void conn_handle_control(uint8_t len) {
     }
 }
 
+/// Hand an L2CAP frame to whichever protocol owns its channel, and load the
+/// answer, if there is one, for transmission in this connection event
+static void l2cap_recv(const uint8_t *frame, uint8_t len) {
+    if(len < L2CAP_HDR_LEN) return;
+
+    uint16_t payload_len = frame[0] | (frame[1] << 8);
+    uint16_t cid = frame[2] | (frame[3] << 8);
+
+    // The client was told our packets hold no more than a default ATT PDU,
+    // so a frame that does not fit in one is not one we can reassemble
+    if(payload_len + L2CAP_HDR_LEN > len) return;
+
+    const uint8_t *payload = &frame[L2CAP_HDR_LEN];
+    uint8_t *out = &data_pdu[2 + L2CAP_HDR_LEN];
+    uint8_t out_max = CONN_MAX_PAYLOAD - L2CAP_HDR_LEN;
+    uint8_t n = 0;
+
+    switch(cid) {
+        case L2CAP_CID_ATT:
+            n = gatt_att_request(payload, payload_len, out, out_max);
+            break;
+
+        case L2CAP_CID_SMP:
+            // We cannot encrypt yet, so say so rather than time the peer out
+            if(payload_len >= 1 && payload[0] == SMP_PAIRING_REQ) {
+                out[0] = SMP_PAIRING_FAILED;
+                out[1] = SMP_ERR_PAIRING_NOT_SUPPORTED;
+                n = 2;
+            }
+            break;
+
+        default:
+            break;
+    }
+
+    if(n == 0) return;
+
+    data_pdu[2] = n;
+    data_pdu[3] = 0;
+    data_pdu[4] = cid & 0xff;
+    data_pdu[5] = cid >> 8;
+    tx_llid = LLID_START;
+    tx_len = L2CAP_HDR_LEN + n;
+}
+
+bool ble_send_l2cap(uint16_t cid, const uint8_t *data, uint8_t len) {
+    if(len + L2CAP_HDR_LEN > CONN_MAX_PAYLOAD) return false;
+
+    // The connection event that carries this runs from interrupt context and
+    // shares the one data PDU, so claim it with interrupts off
+    bool sent = false;
+    __disable_irq();
+    if(ll_state == LL_STATE_CONNECTED && tx_len == 0) {
+        data_pdu[2] = len;
+        data_pdu[3] = 0;
+        data_pdu[4] = cid & 0xff;
+        data_pdu[5] = cid >> 8;
+        memcpy(&data_pdu[2 + L2CAP_HDR_LEN], data, len);
+        tx_llid = LLID_START;
+        tx_len = L2CAP_HDR_LEN + len;
+        sent = true;
+    }
+    __enable_irq();
+    return sent;
+}
+
 /// Open the receive window of a connection event
 static void conn_start_event() {
     if(conn_resume_event) {
@@ -590,8 +660,20 @@ static bool conn_on_rx_done(bool crc_ok) {
         // Only answer once the last answer is off our hands. A central will
         // not ask again before acknowledging, so this only drops requests
         // that were out of turn anyway.
-        if((rx_buf[0] & 0x03) == LLID_CONTROL && tx_len == 0) {
-            conn_handle_control(rx_buf[1]);
+        if(tx_len == 0) {
+            switch(rx_buf[0] & 0x03) {
+                case LLID_CONTROL:
+                    conn_handle_control(rx_buf[1]);
+                    break;
+
+                case LLID_START:
+                    l2cap_recv(&rx_buf[2], rx_buf[1]);
+                    break;
+
+                default:
+                    // A continuation fragment of a frame we never expected
+                    break;
+            }
         }
     }
 

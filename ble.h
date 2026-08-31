@@ -49,6 +49,15 @@
 /// Company identifier used in LL_VERSION_IND (0xFFFF is the unassigned value)
 #define LL_COMPANY_ID               0xFFFF
 
+/// L2CAP channel identifiers
+#define L2CAP_CID_ATT               0x0004
+#define L2CAP_CID_SMP               0x0006
+
+/// SMP opcodes and error codes we need in order to decline pairing
+#define SMP_PAIRING_REQ             0x01
+#define SMP_PAIRING_FAILED          0x05
+#define SMP_ERR_PAIRING_NOT_SUPPORTED 0x05
+
 /// Advertising channel indices
 #define ADV_CHAN_37 37
 #define ADV_CHAN_38 38
@@ -101,5 +110,18 @@ void ble_adv_start(uint32_t interval_us);
  * Stop advertising
  */
 void ble_adv_stop();
+
+/**
+ * Send an L2CAP frame on the current connection
+ *
+ * Fails if there is no connection, or if the radio is still holding a PDU
+ * that the central has yet to acknowledge.
+ *
+ * @param cid channel identifier to send on
+ * @param data the frame payload
+ * @param len length of the payload
+ * @return true if the frame was queued for the next connection event
+ */
+bool ble_send_l2cap(uint16_t cid, const uint8_t *data, uint8_t len);
 
 #endif

@@ -81,6 +81,10 @@ typedef struct {
     uint8_t bad_hdr;    ///< header of the last of those
     uint8_t bad_len;    ///< and its length
     int win_timeouts;   ///< receive windows that closed empty
+    int connect_seen;   ///< PDUs of type CONNECT_IND received at all
+    uint8_t creq_hdr;   ///< header of the last of those
+    uint8_t creq_len;   ///< its length
+    uint8_t creq_crc;   ///< and whether its CRC checked out
 } ble_counters_t;
 
 extern ble_counters_t ble_counters;

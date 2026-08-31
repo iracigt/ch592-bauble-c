@@ -20,7 +20,7 @@
 /// How long to hold the receive window open after an advertising PDU.
 /// Long enough for the T_IFS gap plus a whole CONNECT_IND on the air, the
 /// longest reply we accept, with margin for the initiator's clock accuracy.
-#define ADV_RX_WINDOW_US (RF_T_IFS + PDU_AIR_TIME_US(34) + 50)
+#define ADV_RX_WINDOW_US (RF_T_IFS + PDU_AIR_TIME_US(34) + 300)
 
 /// Gap between the channels of one advertising event, in microseconds
 ///
@@ -321,6 +321,15 @@ static bool adv_on_rx_done(bool crc_ok) {
         ble_counters.rx_crc_bad++;
         ble_counters.bad_hdr = rx_buf[0];
         ble_counters.bad_len = rx_buf[1];
+    }
+
+    if((rx_buf[0] & 0x0f) == PDU_CONNECT_IND) {
+        // Whether or not it is for us, or even intact: knowing one arrived at
+        // all separates "never heard it" from "heard it and turned it down"
+        ble_counters.connect_seen++;
+        ble_counters.creq_hdr = rx_buf[0];
+        ble_counters.creq_len = rx_buf[1];
+        ble_counters.creq_crc = crc_ok;
     }
 
     if(crc_ok && is_scan_req_for_us()) {

@@ -307,6 +307,7 @@ void LLE_IRQHandler() {
     if (irqs & ((1<<1) | (1<<2))) {
         int8_t rx_rssi = BB->RSSI >> 15;
         bool crc_ok = !(BB->BBSTATUS & BB_IRQ_CRC_FAIL);
+        BB->BBSTATUS = BB_IRQ_CRC_FAIL; // sticky, so clear it for the next one
         bool do_tx = rf_on_rx_done(crc_ok);
         if (do_tx) {
             LL->CTRL_MOD = 0x30000 | DEVMODE_TX;

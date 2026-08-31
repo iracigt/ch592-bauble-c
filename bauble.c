@@ -46,7 +46,10 @@ int main()
 
     while(1) {
         // blink(1);
-        printf("IRQs: tx = %6d rx = %6d tmr = %6d\n", ble_counters.tx_irqs, ble_counters.rx_irqs, ble_counters.timer_irqs);
+        printf("IRQs: tx = %6d rx = %6d tmr = %6d | conn: %d/%d events = %6d rx = %6d\n",
+               ble_counters.tx_irqs, ble_counters.rx_irqs, ble_counters.timer_irqs,
+               ble_counters.connects, ble_counters.disconnects,
+               ble_counters.conn_events, ble_counters.conn_rx);
         Delay_Ms(500);
     }
 }

@@ -28,6 +28,21 @@
 /// fixed by the spec at 1.25 ms
 #define CONN_WIN_DELAY_US CONN_UNIT_US
 
+/// Largest data PDU payload we will send or expect to receive
+#define CONN_MAX_PAYLOAD 27
+
+/// Our own sleep clock accuracy, in ppm
+#define CONN_OWN_SCA_PPM 50
+
+/// Slop added to every connection receive window, covering interrupt latency
+/// and the uncertainty in when we take a packet to have ended
+#define CONN_WIN_MARGIN_US 30
+
+/// LLID field of a data PDU header
+#define LLID_CONTINUATION   0x01
+#define LLID_START          0x02
+#define LLID_CONTROL        0x03
+
 /// Advertising channels, visited in order each advertising event
 static const uint8_t adv_chans[] = { ADV_CHAN_37, ADV_CHAN_38, ADV_CHAN_39 };
 
@@ -73,6 +88,39 @@ typedef enum {
 
 static ll_state_t ll_state;
 static conn_params_t conn;
+
+/// Sleep clock accuracy of the central, in ppm, worst case for each code
+static const uint16_t sca_ppm[] = { 500, 250, 150, 100, 75, 50, 30, 20 };
+
+/// Data PDU we send in each connection event
+static uint8_t data_pdu[2 + CONN_MAX_PAYLOAD] __attribute__((aligned(4)));
+
+/// The channels the connection's channel map leaves in use
+static uint8_t used_chans[37];
+static uint8_t num_used_chans;
+
+/// Channel selection algorithm #1 carries the last unmapped channel forward
+static uint8_t last_unmapped_chan;
+
+/// Connection events since we last heard from the central
+static uint32_t conn_missed;
+
+/// Half width of the receive window currently in use
+static uint32_t conn_widening;
+
+/// Width of the receive window currently on the air, so that a window which
+/// expires knows how far the anchor timer has already run
+static uint32_t conn_rx_window_us;
+
+/// Sequence numbers: what we are sending, and what we expect to receive next
+static bool conn_sn, conn_nesn;
+
+/// True once the central has been heard from in this connection event
+static bool conn_synced;
+
+/// True until the first connection event has been run, which is the only one
+/// with a transmit window around its anchor point
+static bool conn_first_event;
 
 static uint32_t adv_interval;
 static uint8_t adv_chan_idx;
@@ -163,29 +211,7 @@ static uint16_t rx_u16(uint8_t off) {
 }
 
 /// Take up the connection described by the CONNECT_IND in rx_buf
-static void conn_accept() {
-    const uint8_t ll = 2 + 6 + 6; // offset of the LLData
-
-    conn.access_addr = rx_buf[ll] | (rx_buf[ll+1] << 8) |
-                       (rx_buf[ll+2] << 16) | ((uint32_t)rx_buf[ll+3] << 24);
-    conn.crc_init = rx_buf[ll+4] | (rx_buf[ll+5] << 8) | ((uint32_t)rx_buf[ll+6] << 16);
-    conn.win_size_us = rx_buf[ll+7] * CONN_UNIT_US;
-    conn.win_offset_us = rx_u16(ll+8) * CONN_UNIT_US;
-    conn.interval_us = rx_u16(ll+10) * CONN_UNIT_US;
-    conn.latency = rx_u16(ll+12);
-    conn.timeout_us = rx_u16(ll+14) * 10000;
-    memcpy(conn.chan_map, &rx_buf[ll+16], 5);
-    conn.hop = rx_buf[ll+21] & 0x1f;
-    conn.sca = rx_buf[ll+21] >> 5;
-
-    ll_state = LL_STATE_CONNECTED;
-    ble_counters.connects++;
-
-    // The first connection event is anchored a fixed delay plus the window
-    // offset after the end of the CONNECT_IND, which is where we are now
-    rf_clear_timer(TIMER_RX_WINDOW);
-    rf_set_timer(TIMER_ANCHOR, CONN_WIN_DELAY_US + conn.win_offset_us);
-}
+static void conn_accept();
 
 void ble_adv_start(uint32_t interval_us) {
     adv_interval = interval_us;
@@ -201,10 +227,7 @@ void ble_adv_stop() {
     rf_cancel();
 }
 
-bool rf_on_tx_done() {
-    ble_counters.tx_irqs++;
-    if(ll_state != LL_STATE_ADVERTISING) return false;
-
+static bool adv_on_tx_done() {
     if(adv_stage == ADV_STAGE_IND) {
         // Listen for a SCAN_REQ over the window that follows
         adv_stage = ADV_STAGE_SCAN_REQ;
@@ -216,10 +239,7 @@ bool rf_on_tx_done() {
     return false;
 }
 
-bool rf_on_rx_done(bool crc_ok) {
-    ble_counters.rx_irqs++;
-    if(ll_state != LL_STATE_ADVERTISING) return false;
-
+static bool adv_on_rx_done(bool crc_ok) {
     if(crc_ok && is_scan_req_for_us()) {
         // Turning around sends this T_IFS after the SCAN_REQ
         rf_clear_timer(TIMER_RX_WINDOW);
@@ -239,10 +259,7 @@ bool rf_on_rx_done(bool crc_ok) {
     return false;
 }
 
-void rf_on_timer(uint8_t timer) {
-    ble_counters.timer_irqs++;
-    if(ll_state != LL_STATE_ADVERTISING) return;
-
+static void adv_on_timer(uint8_t timer) {
     switch(timer) {
         case TIMER_ANCHOR:
             adv_tx_current();
@@ -253,5 +270,232 @@ void rf_on_timer(uint8_t timer) {
             rf_cancel();
             adv_advance();
             break;
+    }
+}
+
+/* --- Connections --- */
+
+/// Expand the connection's channel map into the list of channels in use
+static void conn_build_chan_list() {
+    num_used_chans = 0;
+    for(uint8_t c = 0; c < 37; c++) {
+        if(conn.chan_map[c / 8] & (1 << (c % 8))) {
+            used_chans[num_used_chans++] = c;
+        }
+    }
+}
+
+/// Channel selection algorithm #1: step the unmapped channel by the hop
+/// increment, and remap it into the channels in use if it has been excluded
+static uint8_t conn_next_chan() {
+    last_unmapped_chan = (last_unmapped_chan + conn.hop) % 37;
+    if(conn.chan_map[last_unmapped_chan / 8] & (1 << (last_unmapped_chan % 8))) {
+        return last_unmapped_chan;
+    }
+    return used_chans[last_unmapped_chan % num_used_chans];
+}
+
+/// Half width of the receive window needed to cover the clock drift that
+/// accumulates over the given number of connection intervals
+static uint32_t conn_widening_for(uint32_t events) {
+    uint32_t ppm = sca_ppm[conn.sca] + CONN_OWN_SCA_PPM;
+    return (conn.interval_us / 1000) * ppm * events / 1000 + CONN_WIN_MARGIN_US;
+}
+
+/// Drop the connection and go back to advertising
+static void conn_close() {
+    ble_counters.disconnects++;
+    rf_clear_timer(TIMER_ANCHOR);
+    rf_clear_timer(TIMER_RX_WINDOW);
+    rf_cancel();
+    rf_set_access_addr(ADV_ADDRESS);
+    rf_set_crcinit(ADV_CRCINIT);
+    ll_state = LL_STATE_ADVERTISING;
+    adv_chan_idx = 0;
+    adv_tx_current();
+}
+
+/// Take up the connection described by the CONNECT_IND in rx_buf
+static void conn_accept() {
+    const uint8_t ll = 2 + 6 + 6; // offset of the LLData
+
+    conn.access_addr = rx_buf[ll] | (rx_buf[ll+1] << 8) |
+                       (rx_buf[ll+2] << 16) | ((uint32_t)rx_buf[ll+3] << 24);
+    conn.crc_init = rx_buf[ll+4] | (rx_buf[ll+5] << 8) | ((uint32_t)rx_buf[ll+6] << 16);
+    conn.win_size_us = rx_buf[ll+7] * CONN_UNIT_US;
+    conn.win_offset_us = rx_u16(ll+8) * CONN_UNIT_US;
+    conn.interval_us = rx_u16(ll+10) * CONN_UNIT_US;
+    conn.latency = rx_u16(ll+12);
+    conn.timeout_us = rx_u16(ll+14) * 10000;
+    memcpy(conn.chan_map, &rx_buf[ll+16], 5);
+    conn.hop = rx_buf[ll+21] & 0x1f;
+    conn.sca = rx_buf[ll+21] >> 5;
+
+    conn_build_chan_list();
+    if(num_used_chans == 0 || conn.hop < 5 || conn.hop > 16) {
+        // Unusable parameters; ignore the request and keep advertising
+        adv_advance();
+        return;
+    }
+
+    last_unmapped_chan = 0;
+    conn_sn = false;
+    conn_nesn = false;
+    conn_missed = 0;
+    conn_first_event = true;
+    conn_widening = conn_widening_for(1);
+
+    ll_state = LL_STATE_CONNECTED;
+    ble_counters.connects++;
+
+    // The first connection event is anchored a fixed delay plus the window
+    // offset after the end of the CONNECT_IND, which is where we are now.
+    // Listening starts a window's width before that.
+    rf_clear_timer(TIMER_RX_WINDOW);
+    rf_set_timer(TIMER_ANCHOR,
+                 CONN_WIN_DELAY_US + conn.win_offset_us - conn_widening);
+}
+
+/// Fill in the header of the data PDU we are about to send. The payload and
+/// its length are left to the caller; an empty PDU is a valid acknowledgement
+static void conn_set_pdu_header(uint8_t llid) {
+    data_pdu[0] = llid | (conn_nesn << 2) | (conn_sn << 3);
+}
+
+/// Open the receive window of a connection event
+static void conn_start_event() {
+    ble_counters.conn_events++;
+    conn_synced = false;
+
+    rf_set_chan(conn_next_chan());
+    rf_set_access_addr(conn.access_addr);
+    rf_set_crcinit(conn.crc_init);
+
+    // Ready an empty PDU in case the central's packet needs nothing more
+    conn_set_pdu_header(LLID_CONTINUATION);
+    data_pdu[1] = 0;
+    rf_set_tx_buf(data_pdu);
+    rf_set_rx_buf(rx_buf);
+    rf_start_rx();
+
+    // Nominal timing until the central's packet tells us where the anchor
+    // really was. Both timers run from here, the start of the window.
+    rf_set_timer(TIMER_ANCHOR, conn.interval_us);
+    conn_rx_window_us = 2 * conn_widening + PDU_AIR_TIME_US(CONN_MAX_PAYLOAD);
+    if(conn_first_event) {
+        conn_rx_window_us += conn.win_size_us;
+        conn_first_event = false;
+    }
+    rf_set_timer(TIMER_RX_WINDOW, conn_rx_window_us);
+}
+
+static bool conn_on_rx_done(bool crc_ok) {
+    if(!crc_ok) {
+        // Nothing trustworthy to reply to, and nothing to resynchronize on
+        return false;
+    }
+
+    if(!conn_synced) {
+        // The central's packet started at the anchor point, so the next
+        // anchor is one interval on from the start of this packet
+        conn_synced = true;
+        conn_missed = 0;
+        conn_widening = conn_widening_for(1);
+        rf_clear_timer(TIMER_RX_WINDOW);
+        rf_set_timer(TIMER_ANCHOR, conn.interval_us
+                     - PDU_AIR_TIME_US(rx_buf[1]) - conn_widening);
+    }
+
+    bool sn = (rx_buf[0] >> 3) & 1;
+    bool nesn = (rx_buf[0] >> 2) & 1;
+
+    if(nesn != conn_sn) {
+        // Our last PDU was acknowledged, so the next one is a new one
+        conn_sn = nesn;
+    }
+
+    if(sn == conn_nesn) {
+        // New data rather than a retransmission; acknowledge it
+        conn_nesn = !conn_nesn;
+        ble_counters.conn_rx++;
+    }
+
+    // Reply with an empty PDU carrying the updated sequence numbers
+    conn_set_pdu_header(LLID_CONTINUATION);
+    data_pdu[1] = 0;
+    rf_set_tx_buf(data_pdu);
+    return true;
+}
+
+static bool conn_on_tx_done() {
+    bool more_data = (rx_buf[0] >> 4) & 1;
+    if(!more_data) {
+        // Neither side has anything else to say this connection event
+        return false;
+    }
+
+    // Listen for the central's next packet, bounding the wait as before
+    rf_set_timer(TIMER_RX_WINDOW,
+                 RF_T_IFS + PDU_AIR_TIME_US(CONN_MAX_PAYLOAD) + CONN_WIN_MARGIN_US);
+    return true;
+}
+
+static void conn_on_timer(uint8_t timer) {
+    switch(timer) {
+        case TIMER_ANCHOR:
+            conn_start_event();
+            break;
+
+        case TIMER_RX_WINDOW:
+            rf_cancel();
+            if(conn_synced) {
+                // The event is simply over; the anchor is already scheduled
+                break;
+            }
+
+            conn_missed++;
+            if(conn_missed * conn.interval_us >= conn.timeout_us) {
+                conn_close();
+                break;
+            }
+
+            // Widen the next window to cover the drift we have accumulated,
+            // which also means opening it earlier. The anchor timer has been
+            // running since the start of this window.
+            uint32_t widened = conn_widening_for(conn_missed + 1);
+            uint32_t delta = widened - conn_widening;
+            conn_widening = widened;
+            rf_set_timer(TIMER_ANCHOR,
+                         conn.interval_us - conn_rx_window_us - delta);
+            break;
+    }
+}
+
+/* --- Radio callbacks --- */
+
+bool rf_on_tx_done() {
+    ble_counters.tx_irqs++;
+    switch(ll_state) {
+        case LL_STATE_ADVERTISING: return adv_on_tx_done();
+        case LL_STATE_CONNECTED:   return conn_on_tx_done();
+        default:                   return false;
+    }
+}
+
+bool rf_on_rx_done(bool crc_ok) {
+    ble_counters.rx_irqs++;
+    switch(ll_state) {
+        case LL_STATE_ADVERTISING: return adv_on_rx_done(crc_ok);
+        case LL_STATE_CONNECTED:   return conn_on_rx_done(crc_ok);
+        default:                   return false;
+    }
+}
+
+void rf_on_timer(uint8_t timer) {
+    ble_counters.timer_irqs++;
+    switch(ll_state) {
+        case LL_STATE_ADVERTISING: adv_on_timer(timer); break;
+        case LL_STATE_CONNECTED:   conn_on_timer(timer); break;
+        default: break;
     }
 }

@@ -97,6 +97,42 @@ void rf_start_tx();
 void rf_start_rx();
 
 /**
+ * Set the keys for an encrypted connection
+ *
+ * All three arguments are in the order they went over the air.
+ *
+ * @param ltk the long term key
+ * @param skd the session key diversifier, the central's half first
+ * @param iv the initialization vector, the central's half first
+ */
+void rf_crypt_set_key(const uint8_t ltk[16], const uint8_t skd[16],
+                      const uint8_t iv[8]);
+
+/**
+ * Encrypt or decrypt the next packet
+ *
+ * @param tx true to encrypt the next transmission, false to decrypt the next
+ *           reception
+ * @param counter the packet counter for this direction, 39 bits
+ */
+void rf_crypt_arm(bool tx, uint64_t counter);
+
+/**
+ * Stop routing packets through the AES block
+ *
+ * Cancels any arm that has not been consumed.
+ */
+void rf_crypt_off();
+
+/**
+ * Check the integrity check of a decrypted reception
+ *
+ * @param buf the buffer the packet was received into
+ * @return true if the packet passed MIC
+ */
+bool rf_crypt_mic_ok(const uint8_t *buf);
+
+/**
  * Abort any in-progress or pending TX or RX and idle the radio
  * 
  * May be called from on_done callbacks

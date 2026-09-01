@@ -7,7 +7,6 @@
 #include "aes.h"
 #include "ble.h"
 #include "smp.h"
-#include "ccm.h"
 #include "gatt.h"
 
 /// Timer used to schedule the start of each advertising or connection event
@@ -65,6 +64,12 @@
 
 /// How long after dropping a connection to resume advertising
 #define CONN_CLOSE_DELAY_US 1000
+
+/// Length of the integrity check the radio appends to an encrypted payload.
+/// It is not in the buffer - the hardware adds it on the way out and strips
+/// it on the way in - but it is on the air, so it comes out of the payload
+/// budget the connection was told about.
+#define CCM_MIC_LEN 4
 
 /// L2CAP header: a two byte length and a two byte channel identifier
 #define L2CAP_HDR_LEN 4
@@ -135,11 +140,11 @@ typedef enum {
 } enc_state_t;
 
 static enc_state_t enc_state;
-static ccm_t conn_ccm;
 
-/// Whether what is loaded in the data PDU has been encrypted already, so that
-/// a retransmission sends the same bytes rather than encrypting them twice
-static bool tx_encrypted;
+/// The two packet counters of the encrypted connection. Each counts the
+/// packets accepted in its direction: a retransmission repeats a counter
+/// value, so the transmit one only moves once what we sent is acknowledged.
+static uint64_t tx_count, rx_count;
 
 /// The channels the connection's channel map leaves in use
 static uint8_t used_chans[37];
@@ -434,6 +439,8 @@ static void conn_close() {
     ble_status_set(BLE_STATUS_DISCONNECTED);
     rf_clear_timer(TIMER_RX_WINDOW);
     rf_cancel();
+    enc_state = ENC_OFF;
+    rf_crypt_off();
     rf_set_access_addr(ADV_ADDRESS);
     rf_set_crcinit(ADV_CRCINIT);
     ll_state = LL_STATE_ADVERTISING;
@@ -476,8 +483,8 @@ static void conn_accept() {
     conn_terminating = false;
     tx_llid = LLID_CONTINUATION;
     tx_len = 0;
-    tx_encrypted = false;
     enc_state = ENC_OFF;
+    rf_crypt_off();
     // The first connection event is event zero
     conn_event_count = 0xffff;
     conn_widening = conn_widening_for(1);
@@ -500,6 +507,19 @@ static void conn_accept() {
                                - conn_widening - CONN_RX_LEAD_US);
 }
 
+/// Set the radio up to encrypt the packet we are about to send, if this
+/// connection has got that far. Empty PDUs go in the clear and do not count.
+static void conn_arm_tx() {
+    if(enc_state == ENC_ON && tx_len != 0) rf_crypt_arm(true, tx_count);
+}
+
+/// Set the radio up to decrypt the packet we are about to receive. From the
+/// moment the central has our LL_ENC_RSP everything it sends is encrypted,
+/// except empty PDUs, which the hardware leaves alone.
+static void conn_arm_rx() {
+    if(enc_state != ENC_OFF) rf_crypt_arm(false, rx_count);
+}
+
 /// Refresh the header of the data PDU with the current sequence numbers. The
 /// payload is whatever is loaded, which is an empty PDU unless a control
 /// response is waiting to be acknowledged.
@@ -512,7 +532,6 @@ static void conn_load_pdu() {
 static void conn_load_control(uint8_t len) {
     tx_llid = LLID_CONTROL;
     tx_len = len;
-    tx_encrypted = false;
 }
 
 /// Build the response to a received LL control PDU into the data PDU
@@ -575,14 +594,17 @@ static void conn_handle_control(uint8_t len) {
 
             // Both halves of each value, ours picked at random, the
             // central's as it sent them
-            uint8_t skd[16], iv[8], sk[16];
+            uint8_t skd[16], iv[8];
             memcpy(&skd[0], &req[11], 8);
             rand_bytes(&skd[8], 8);
             memcpy(&iv[0], &req[19], 4);
             rand_bytes(&iv[4], 4);
 
-            ccm_session_key(ltk, skd, sk);
-            ccm_start(&conn_ccm, sk, iv);
+            // The radio derives the session key itself, so it takes the long
+            // term key and the diversifier as they are
+            rf_crypt_set_key(ltk, skd, iv);
+            tx_count = 0;
+            rx_count = 0;
 
             rsp[0] = LL_ENC_RSP;
             memcpy(&rsp[1], &skd[8], 8);
@@ -686,7 +708,6 @@ static void l2cap_recv(const uint8_t *frame, uint8_t len) {
     data_pdu[5] = cid >> 8;
     tx_llid = LLID_START;
     tx_len = L2CAP_HDR_LEN + n;
-    tx_encrypted = false;
 }
 
 bool ble_send_l2cap(uint16_t cid, const uint8_t *data, uint8_t len) {
@@ -706,7 +727,6 @@ bool ble_send_l2cap(uint16_t cid, const uint8_t *data, uint8_t len) {
         memcpy(&data_pdu[2 + L2CAP_HDR_LEN], data, len);
         tx_llid = LLID_START;
         tx_len = L2CAP_HDR_LEN + len;
-        tx_encrypted = false;
         sent = true;
     }
     __enable_irq();
@@ -759,6 +779,7 @@ static void conn_start_event() {
     conn_load_pdu();
     rf_set_tx_buf(data_pdu);
     rf_set_rx_buf(rx_buf);
+    conn_arm_rx();
     rf_start_rx();
 
     // Nominal timing until the central's packet tells us where the anchor
@@ -795,28 +816,32 @@ static bool conn_on_rx_done(bool crc_ok) {
     bool nesn = (rx_buf[0] >> 2) & 1;
 
     if(nesn != conn_sn) {
-        // What we sent was acknowledged, so we need not hold on to it
+        // What we sent was acknowledged, so we need not hold on to it. If it
+        // was encrypted it has now been used up, and the next packet gets the
+        // next counter value.
         conn_sn = nesn;
+        if(enc_state == ENC_ON && tx_len != 0) tx_count++;
         tx_llid = LLID_CONTINUATION;
         tx_len = 0;
-        tx_encrypted = false;
     }
 
     if(sn == conn_nesn) {
         // Empty PDUs are sent in the clear and carry no check; everything
         // else the central sends is encrypted once it has our LL_ENC_RSP
         if(enc_state != ENC_OFF && rx_buf[1] != 0) {
-            uint8_t plain_len;
-            if(!ccm_decrypt(&conn_ccm, rx_buf[0], &rx_buf[2], rx_buf[1],
-                            &plain_len)) {
+            // The payload has been decrypted in place either way, so the
+            // verdict has to be asked before any of it is believed
+            if(!rf_crypt_mic_ok(rx_buf)) {
                 // Not from whoever we think we are talking to, or corrupted
-                // past the CRC: leave it unacknowledged and say nothing
+                // past the CRC: leave it unacknowledged and say nothing. The
+                // counter stays put, since nothing was accepted.
                 ble_counters.mic_fails++;
                 conn_load_pdu();
+                conn_arm_tx();
                 rf_set_tx_buf(data_pdu);
                 return true;
             }
-            rx_buf[1] = plain_len;
+            rx_count++;
         }
 
         // New data rather than a retransmission; acknowledge it
@@ -855,14 +880,8 @@ static bool conn_on_rx_done(bool crc_ok) {
         enc_state = ENC_STARTING;
     }
 
-    // Everything we send from the confirmation onwards is encrypted, once
-    // each: a retransmission has to be the same bytes as the first attempt
-    if(enc_state == ENC_ON && tx_len != 0 && !tx_encrypted) {
-        tx_len = ccm_encrypt(&conn_ccm, tx_llid, &data_pdu[2], tx_len);
-        tx_encrypted = true;
-    }
-
     conn_load_pdu();
+    conn_arm_tx();
     rf_set_tx_buf(data_pdu);
     return true;
 }
@@ -882,6 +901,7 @@ static bool conn_on_tx_done() {
     // Listen for the central's next packet, bounding the wait as before
     rf_set_timer(TIMER_RX_WINDOW,
                  RF_T_IFS + PDU_AIR_TIME_US(CONN_MAX_PAYLOAD) + CONN_WIN_MARGIN_US);
+    conn_arm_rx();
     return true;
 }
 

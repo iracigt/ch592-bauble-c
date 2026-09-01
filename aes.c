@@ -11,10 +11,11 @@
  * A 128-bit AES block sitting between the link layer and the radio front end.
  * The registers are declared with the rest of the radio's; the meaning of each
  * comes from the reverse engineering in ch592-ble-re/notes/aes-accelerator.md.
+
  *
- * The CCM mode the hardware also offers (CTRL bits 6 and 7, with AES2..AES5
- * carrying the nonce) is wired to the link layer and has not been worked out,
- * so only the plain block cipher is used here.
+ * This is the memory to memory half of the block. The packet mode the same
+ * registers also offer, which does the link layer's AES-CCM in the radio's
+ * datapath, lives in the radio driver.
  */
 #define AES_CTRL    AES0
 #define AES_STAT    AES1

@@ -32,6 +32,76 @@ static void set_mode(uint16_t mode) {
     LL->CTRL_MOD = 0x30000 | mode;
 }
 
+/* --- Packet encryption --- */
+
+/// The connection's CCM context, in the register order the engine wants
+static uint32_t crypt_skd[4];
+static uint32_t crypt_ltk[4];
+static uint32_t crypt_ivm, crypt_ivs;
+
+/// Whether the next packet is to go through the AES block. The arm itself is
+/// held in the engine; this is the datapath half of it, which has to be ored
+/// into the mode word every time the radio is started or turned around.
+static volatile bool crypt_next;
+
+/// Load a word the way the engine reads its key and diversifier registers:
+/// most significant octet of the value at the lowest address
+static uint32_t ld32be(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16)
+         | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static uint32_t ld32le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
+         | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+void rf_crypt_set_key(const uint8_t ltk[16], const uint8_t skd[16],
+                      const uint8_t iv[8]) {
+    // The key and the diversifier go in reversed, most significant octet
+    // first, which is what makes the engine's internal derivation come out as
+    // the spec's SK = AES-128(LTK, SKD). The nonce's IV is not reversed: it
+    // is used in the order it went over the air.
+    for(int i = 0; i < 4; i++) {
+        crypt_ltk[i] = ld32be(&ltk[12 - 4 * i]);
+        crypt_skd[i] = ld32be(&skd[12 - 4 * i]);
+    }
+    crypt_ivm = ld32le(&iv[0]);
+    crypt_ivs = ld32le(&iv[4]);
+}
+
+void rf_crypt_arm(bool tx, uint64_t counter) {
+    // We are the peripheral, so our own packets carry a zero direction bit
+    // and the central's a one
+    uint32_t ctrl = AES_CTRL_CCM_MODE | (tx ? 0 : AES_CTRL_CCM_DIR);
+
+    LL->CTRL_MOD |= (1 << 7);
+    AES->AES_CTRL = ctrl;
+    AES->AES_CNT_LO = (uint32_t)counter;
+    AES->AES_CNT_HI = (uint32_t)(counter >> 32) & 0x7f;
+    for(int i = 0; i < 4; i++) AES->AES_DATA[i] = crypt_skd[i];
+    for(int i = 0; i < 4; i++) AES->AES_KEY[i] = crypt_ltk[i];
+    AES->AES_IVM = crypt_ivm;
+    AES->AES_IVS = crypt_ivs;
+    AES->AES_CTRL = ctrl | AES_CTRL_CCM_ARM;
+
+    crypt_next = true;
+}
+
+void rf_crypt_off() {
+    crypt_next = false;
+    AES->AES_CTRL = 0;
+    AES->AES_STAT = 0;
+}
+
+bool rf_crypt_mic_ok(const uint8_t *buf) {
+    // The radio writes a status footer behind the frame; for an encrypted one
+    // bit 7 of it is the authentication failure flag. LENGTH has already been
+    // rewritten to the plaintext length by the time we look.
+    int plaintext_len = buf[1];
+    return !(buf[plaintext_len + 9] & 0x80);
+}
+
 static uint32_t txc_tune(uint16_t freq_mhz) {
     uint8_t ch = (freq_mhz - 2401)/2;
     // 0xbf = 2401 MHz
@@ -261,7 +331,7 @@ void rf_start_tx() {
 
     BB->CTRL_CFG = DEVSETMODE_ON;
     RF->RF2 |= 0x330000;
-    LL->CTRL_MOD = 0x30000 | DEVMODE_TX;
+    LL->CTRL_MOD = 0x30000 | DEVMODE_TX | (crypt_next ? DEVMODE_AES : 0);
 
     BB->CTRL_CFG = CTRL_CFG_PHY_1M;
     BB->CTRL_CFG |= CTRL_CFG_START_TX;
@@ -276,7 +346,7 @@ void rf_start_rx() {
 
     BB->CTRL_CFG = DEVSETMODE_ON;
     RF->RF2 |= 0x330000;
-    LL->CTRL_MOD = 0x30000 | DEVMODE_RX;
+    LL->CTRL_MOD = 0x30000 | DEVMODE_RX | (crypt_next ? DEVMODE_AES : 0);
 
     BB->CTRL_CFG = CTRL_CFG_PHY_1M;
     BB->CTRL_TX |= (1 << 1);
@@ -313,9 +383,12 @@ void LLE_IRQHandler() {
 
     // TX completion
     if (irqs & ((1<<0) | (1<<3))) {
+        // The packet just sent consumed whatever was armed for it; the
+        // callback arms the turnaround, if it wants one encrypted
+        crypt_next = false;
         bool do_rx = rf_on_tx_done();
         if (do_rx) {
-            LL->CTRL_MOD = 0x30000 | DEVMODE_RX;
+            LL->CTRL_MOD = 0x30000 | DEVMODE_RX | (crypt_next ? DEVMODE_AES : 0);
             BB->CTRL_CFG = CTRL_CFG_PHY_1M;
             BB->CTRL_TX |= (1 << 1);
         } else {
@@ -328,9 +401,10 @@ void LLE_IRQHandler() {
         rx_rssi = BB->RSSI >> 15;
         bool crc_ok = !(BB->BBSTATUS & BB_IRQ_CRC_FAIL);
         BB->BBSTATUS = BB_IRQ_CRC_FAIL; // sticky, so clear it for the next one
+        crypt_next = false;
         bool do_tx = rf_on_rx_done(crc_ok);
         if (do_tx) {
-            LL->CTRL_MOD = 0x30000 | DEVMODE_TX;
+            LL->CTRL_MOD = 0x30000 | DEVMODE_TX | (crypt_next ? DEVMODE_AES : 0);
             BB->CTRL_CFG = CTRL_CFG_PHY_1M;
             BB->CTRL_CFG |= CTRL_CFG_START_TX;
             BB->CTRL_TX &= ~((1 << 0) | (1 << 1));

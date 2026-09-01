@@ -206,6 +206,22 @@ typedef struct {
 #define AES_DATA            AES6
 #define AES_KEY             AES10
 
+// In packet mode:
+// AES_DATA is the session key diversifier (SKD)
+// AES_KEY is the long term key (LTK)
+// the hardware derives the session key internally
+#define AES_IVM             AES2
+#define AES_IVS             AES3
+#define AES_CNT_LO          AES4
+#define AES_CNT_HI          AES5
+
+#define AES_CTRL_CCM_DIR    (1 << 5)
+#define AES_CTRL_CCM_ARM    (1 << 6)
+#define AES_CTRL_CCM_MODE   (1 << 7)
+
+/// Set by the hardware once a packet has been through the engine
+#define AES_STAT_CCM_DONE   (1 << 1)
+
 #define TXTUNE_CTRL         RF14
 #define TXCTUNE_CO_CTRL     RF36
 #define TXCTUNE_GA_CTRL     RF37
@@ -220,6 +236,7 @@ typedef struct {
 #define DEVMODE_TUNE       0x0558
 #define DEVMODE_TX         0x0258
 #define DEVMODE_RX         0x0158
+#define DEVMODE_AES        0x0020
 
 
 #define LL_STATUS_TX       0x20000

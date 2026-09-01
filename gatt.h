@@ -43,6 +43,7 @@
 #define UUID_PRIMARY_SERVICE        0x2800
 #define UUID_CHARACTERISTIC         0x2803
 #define UUID_CCCD                   0x2902
+#define UUID_REPORT_REF             0x2908
 
 /// GATT characteristic properties
 #define GATT_PROP_READ              0x02
@@ -91,10 +92,28 @@ uint16_t gatt_written_handle();
  */
 uint8_t gatt_read(uint16_t handle, uint8_t *out, uint8_t max);
 
-/// Handle of the characteristic the client can read, write and be notified of
-#define GATT_HANDLE_STATE 0x0009
+/**
+ * Set the current value of an attribute
+ *
+ * The length must match the attribute exactly, since the table is static.
+ *
+ * @param handle the attribute to write
+ * @param in the new value
+ * @param len length of the new value
+ * @return true if the attribute was written
+ */
+bool gatt_write(uint16_t handle, const uint8_t *in, uint8_t len);
 
-/// Handle of that characteristic's client configuration descriptor
-#define GATT_HANDLE_CCCD  0x000A
+/// Handle of the input report, the keystrokes we notify the host of
+#define GATT_HANDLE_REPORT_IN  0x001A
+
+/// Handle of the output report, the keyboard LED state the host writes
+#define GATT_HANDLE_REPORT_OUT 0x001E
+
+/// Handle of the protocol mode, which we hold at report mode
+#define GATT_HANDLE_PROTO_MODE 0x0018
+
+/// Handle of the battery level
+#define GATT_HANDLE_BATTERY    0x000E
 
 #endif

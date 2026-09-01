@@ -13,39 +13,157 @@ typedef struct {
     const uint8_t *value;
     uint8_t len;
     bool writable;
+    /// Client configuration of the characteristic this is the value of, or
+    /// NULL for anything a client cannot subscribe to
+    uint8_t *cccd;
 } gatt_attr_t;
 
 /* --- Attribute values --- */
 
 static const uint8_t val_gap_service[]  = { 0x00, 0x18 };
 static const uint8_t val_gatt_service[] = { 0x01, 0x18 };
-static const uint8_t val_bauble_service[] = { 0xF0, 0xFF };
+static const uint8_t val_dis_service[]  = { 0x0A, 0x18 };
+static const uint8_t val_bas_service[]  = { 0x0F, 0x18 };
+static const uint8_t val_hid_service[]  = { 0x12, 0x18 };
 
 /// Characteristic declarations: properties, value handle, value UUID
 static const uint8_t val_name_decl[] = { GATT_PROP_READ, 0x03, 0x00, 0x00, 0x2A };
 static const uint8_t val_appearance_decl[] = { GATT_PROP_READ, 0x05, 0x00, 0x01, 0x2A };
-static const uint8_t val_state_decl[] = {
-    GATT_PROP_READ | GATT_PROP_WRITE | GATT_PROP_NOTIFY, 0x09, 0x00, 0xF1, 0xFF
+static const uint8_t val_pnp_decl[] = { GATT_PROP_READ, 0x09, 0x00, 0x50, 0x2A };
+static const uint8_t val_manuf_decl[] = { GATT_PROP_READ, 0x0B, 0x00, 0x29, 0x2A };
+static const uint8_t val_batt_decl[] = {
+    GATT_PROP_READ | GATT_PROP_NOTIFY, 0x0E, 0x00, 0x19, 0x2A
+};
+static const uint8_t val_hid_info_decl[] = { GATT_PROP_READ, 0x12, 0x00, 0x4A, 0x2A };
+static const uint8_t val_report_map_decl[] = { GATT_PROP_READ, 0x14, 0x00, 0x4B, 0x2A };
+static const uint8_t val_hid_cp_decl[] = { GATT_PROP_WRITE_NO_RSP, 0x16, 0x00, 0x4C, 0x2A };
+static const uint8_t val_proto_mode_decl[] = {
+    GATT_PROP_READ | GATT_PROP_WRITE_NO_RSP, 0x18, 0x00, 0x4E, 0x2A
+};
+static const uint8_t val_report_in_decl[] = {
+    GATT_PROP_READ | GATT_PROP_NOTIFY, 0x1A, 0x00, 0x4D, 0x2A
+};
+static const uint8_t val_report_out_decl[] = {
+    GATT_PROP_READ | GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP, 0x1E, 0x00, 0x4D, 0x2A
 };
 
 static const uint8_t val_name[] = { 'b', 'a', 'u', 'b', 'l', 'e' };
-static const uint8_t val_appearance[] = { 0x00, 0x00 };
 
-/// The one value a client can change, and its client configuration
-static uint8_t val_state[1] = { 0 };
-static uint8_t val_cccd[2] = { 0, 0 };
+/// HID Keyboard, which is what tells a host to expect a keyboard
+static const uint8_t val_appearance[] = { 0xC1, 0x03 };
+
+/// Vendor ID source (2, USB-IF), vendor, product, version. The vendor and
+/// product are placeholders, but a host wants the field to exist.
+static const uint8_t val_pnp[] = { 0x02, 0xFF, 0xFF, 0x01, 0x00, 0x01, 0x00 };
+static const uint8_t val_manuf[] = { 'b', 'a', 'u', 'b', 'l', 'e' };
+
+/// bcdHID 1.11, country code 0 (not localized), NormallyConnectable
+static const uint8_t val_hid_info[] = { 0x11, 0x01, 0x00, 0x02 };
+
+/// A plain keyboard: eight modifier bits, a reserved byte, five LED output
+/// bits with three bits of padding, and six keycodes. No report ID, so the
+/// report reference descriptors below use ID 0.
+static const uint8_t val_report_map[] = {
+    0x05, 0x01,        // Usage Page (Generic Desktop)
+    0x09, 0x06,        // Usage (Keyboard)
+    0xA1, 0x01,        // Collection (Application)
+    0x05, 0x07,        //   Usage Page (Keyboard)
+    0x19, 0xE0,        //   Usage Minimum (Left Control)
+    0x29, 0xE7,        //   Usage Maximum (Right GUI)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x25, 0x01,        //   Logical Maximum (1)
+    0x75, 0x01,        //   Report Size (1)
+    0x95, 0x08,        //   Report Count (8)
+    0x81, 0x02,        //   Input (Data, Variable, Absolute) - modifiers
+    0x95, 0x01,        //   Report Count (1)
+    0x75, 0x08,        //   Report Size (8)
+    0x81, 0x03,        //   Input (Constant) - reserved byte
+    0x95, 0x05,        //   Report Count (5)
+    0x75, 0x01,        //   Report Size (1)
+    0x05, 0x08,        //   Usage Page (LEDs)
+    0x19, 0x01,        //   Usage Minimum (Num Lock)
+    0x29, 0x05,        //   Usage Maximum (Kana)
+    0x91, 0x02,        //   Output (Data, Variable, Absolute) - LEDs
+    0x95, 0x01,        //   Report Count (1)
+    0x75, 0x03,        //   Report Size (3)
+    0x91, 0x03,        //   Output (Constant) - LED padding
+    0x95, 0x06,        //   Report Count (6)
+    0x75, 0x08,        //   Report Size (8)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x25, 0x65,        //   Logical Maximum (101)
+    0x05, 0x07,        //   Usage Page (Keyboard)
+    0x19, 0x00,        //   Usage Minimum (0)
+    0x29, 0x65,        //   Usage Maximum (101)
+    0x81, 0x00,        //   Input (Data, Array) - keycodes
+    0xC0,              // End Collection
+};
+
+/// Report reference descriptors: report ID then type (1 input, 2 output)
+static const uint8_t val_report_in_ref[] = { 0x00, 0x01 };
+static const uint8_t val_report_out_ref[] = { 0x00, 0x02 };
+
+/* Values a client can change, and the client configurations */
+
+static uint8_t val_batt_level[1] = { 100 };
+static uint8_t val_batt_cccd[2] = { 0, 0 };
+
+/// Suspend (0) or exit suspend (1). Accepted and otherwise ignored.
+static uint8_t val_hid_cp[1] = { 0 };
+
+/// Report protocol mode, the only mode we implement. A host that writes boot
+/// mode here is not refused, but the value is put back on the next read.
+static uint8_t val_proto_mode[1] = { 1 };
+
+/// Modifiers, reserved, six keycodes
+static uint8_t val_report_in[8] = { 0 };
+static uint8_t val_report_in_cccd[2] = { 0, 0 };
+
+/// The host's LED state
+static uint8_t val_report_out[1] = { 0 };
 
 static const gatt_attr_t attrs[] = {
-    { 0x0001, UUID_PRIMARY_SERVICE, val_gap_service,     2, false },
-    { 0x0002, UUID_CHARACTERISTIC,  val_name_decl,       5, false },
-    { 0x0003, 0x2A00,               val_name,            6, false },
-    { 0x0004, UUID_CHARACTERISTIC,  val_appearance_decl, 5, false },
-    { 0x0005, 0x2A01,               val_appearance,      2, false },
-    { 0x0006, UUID_PRIMARY_SERVICE, val_gatt_service,    2, false },
-    { 0x0007, UUID_PRIMARY_SERVICE, val_bauble_service,  2, false },
-    { 0x0008, UUID_CHARACTERISTIC,  val_state_decl,      5, false },
-    { 0x0009, 0xFFF1,               val_state,           1, true  },
-    { 0x000A, UUID_CCCD,            val_cccd,            2, true  },
+    /* Generic Access */
+    { 0x0001, UUID_PRIMARY_SERVICE, val_gap_service,      2, false, NULL },
+    { 0x0002, UUID_CHARACTERISTIC,  val_name_decl,        5, false, NULL },
+    { 0x0003, 0x2A00,               val_name,             6, false, NULL },
+    { 0x0004, UUID_CHARACTERISTIC,  val_appearance_decl,  5, false, NULL },
+    { 0x0005, 0x2A01,               val_appearance,       2, false, NULL },
+
+    /* Generic Attribute. Empty: the table never changes, so there is no
+       service changed characteristic. */
+    { 0x0006, UUID_PRIMARY_SERVICE, val_gatt_service,     2, false, NULL },
+
+    /* Device Information */
+    { 0x0007, UUID_PRIMARY_SERVICE, val_dis_service,      2, false, NULL },
+    { 0x0008, UUID_CHARACTERISTIC,  val_pnp_decl,         5, false, NULL },
+    { 0x0009, 0x2A50,               val_pnp,              7, false, NULL },
+    { 0x000A, UUID_CHARACTERISTIC,  val_manuf_decl,       5, false, NULL },
+    { 0x000B, 0x2A29,               val_manuf,            6, false, NULL },
+
+    /* Battery */
+    { 0x000C, UUID_PRIMARY_SERVICE, val_bas_service,      2, false, NULL },
+    { 0x000D, UUID_CHARACTERISTIC,  val_batt_decl,        5, false, NULL },
+    { 0x000E, 0x2A19,               val_batt_level,       1, false, val_batt_cccd },
+    { 0x000F, UUID_CCCD,            val_batt_cccd,        2, true,  NULL },
+
+    /* Human Interface Device */
+    { 0x0010, UUID_PRIMARY_SERVICE, val_hid_service,      2, false, NULL },
+    { 0x0011, UUID_CHARACTERISTIC,  val_hid_info_decl,    5, false, NULL },
+    { 0x0012, 0x2A4A,               val_hid_info,         4, false, NULL },
+    { 0x0013, UUID_CHARACTERISTIC,  val_report_map_decl,  5, false, NULL },
+    { 0x0014, 0x2A4B,               val_report_map,
+                                    sizeof(val_report_map), false, NULL },
+    { 0x0015, UUID_CHARACTERISTIC,  val_hid_cp_decl,      5, false, NULL },
+    { 0x0016, 0x2A4C,               val_hid_cp,           1, true,  NULL },
+    { 0x0017, UUID_CHARACTERISTIC,  val_proto_mode_decl,  5, false, NULL },
+    { 0x0018, 0x2A4E,               val_proto_mode,       1, true,  NULL },
+    { 0x0019, UUID_CHARACTERISTIC,  val_report_in_decl,   5, false, NULL },
+    { 0x001A, 0x2A4D,               val_report_in,        8, false, val_report_in_cccd },
+    { 0x001B, UUID_CCCD,            val_report_in_cccd,   2, true,  NULL },
+    { 0x001C, UUID_REPORT_REF,      val_report_in_ref,    2, false, NULL },
+    { 0x001D, UUID_CHARACTERISTIC,  val_report_out_decl,  5, false, NULL },
+    { 0x001E, 0x2A4D,               val_report_out,       1, true,  NULL },
+    { 0x001F, UUID_REPORT_REF,      val_report_out_ref,   2, false, NULL },
 };
 
 #define NUM_ATTRS (sizeof(attrs) / sizeof(attrs[0]))
@@ -267,10 +385,14 @@ static uint8_t att_write(const uint8_t *req, uint8_t len, uint8_t *rsp) {
     if(n > a->len) n = a->len;
     memcpy((uint8_t *)a->value, &req[3], n);
 
+    // Report protocol mode is all we implement, so a host that writes boot
+    // mode is accepted and then sees report mode again on the next read
+    if(handle == GATT_HANDLE_PROTO_MODE) val_proto_mode[0] = 1;
+
     written_handle = handle;
     ble_status_set(BLE_STATUS_ATT_WRITE);
-    if(handle == GATT_HANDLE_CCCD) {
-        ble_status_set((val_cccd[0] & 0x01) ? BLE_STATUS_NOTIFY_ENABLED
+    if(a->type == UUID_CCCD) {
+        ble_status_set((a->value[0] & 0x01) ? BLE_STATUS_NOTIFY_ENABLED
                                             : BLE_STATUS_NOTIFY_DISABLED);
     }
 
@@ -317,13 +439,13 @@ uint8_t gatt_att_request(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t 
 }
 
 bool gatt_notify(uint16_t handle) {
-    // Notifications have to be enabled through the client configuration
-    if(!(val_cccd[0] & 0x01)) return false;
-
     const gatt_attr_t *a = attr_by_handle(handle);
     if(!a) return false;
 
-    uint8_t pdu[3 + 4];
+    // Notifications have to be enabled through the client configuration
+    if(!a->cccd || !(a->cccd[0] & 0x01)) return false;
+
+    uint8_t pdu[3 + 8];
     pdu[0] = ATT_HANDLE_VALUE_NTF;
     put_u16(&pdu[1], handle);
     uint8_t n = a->len;
@@ -335,6 +457,14 @@ bool gatt_notify(uint16_t handle) {
 
 uint16_t gatt_written_handle() {
     return written_handle;
+}
+
+bool gatt_write(uint16_t handle, const uint8_t *in, uint8_t len) {
+    const gatt_attr_t *a = attr_by_handle(handle);
+    if(!a || len != a->len) return false;
+
+    memcpy((uint8_t *)a->value, in, len);
+    return true;
 }
 
 uint8_t gatt_read(uint16_t handle, uint8_t *out, uint8_t max) {

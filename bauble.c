@@ -16,6 +16,8 @@ static const uint8_t scan_rsp_data[] = {
 
 static const uint8_t adv_data[] = {
     2, AD_FLAGS, ADV_FLAGS_LE_GENERAL_DISC | ADV_FLAGS_BR_EDR_NOT_SUP,
+    3, AD_APPEARANCE, 0xC1, 0x03,           // HID Keyboard
+    3, AD_UUID16_COMPLETE, 0x12, 0x18,      // Human Interface Device
     7, AD_NAME_COMPLETE, 'b', 'a', 'u', 'b', 'l', 'e',
 };
 
@@ -53,11 +55,12 @@ static void handle_ble_events() {
     }
 
     if(status & BLE_STATUS_ATT_WRITE) {
-        // A client writing the state characteristic turns the LED on or off
-        if(gatt_written_handle() == GATT_HANDLE_STATE) {
-            uint8_t state = 0;
-            gatt_read(GATT_HANDLE_STATE, &state, sizeof(state));
-            funDigitalWrite(LED_PIN, state ? LED_ON : LED_OFF);
+        // The host writes the keyboard LEDs as an output report. Caps Lock is
+        // bit 1; show it on our one LED.
+        if(gatt_written_handle() == GATT_HANDLE_REPORT_OUT) {
+            uint8_t leds = 0;
+            gatt_read(GATT_HANDLE_REPORT_OUT, &leds, sizeof(leds));
+            funDigitalWrite(LED_PIN, (leds & 0x02) ? LED_ON : LED_OFF);
         }
     }
 }

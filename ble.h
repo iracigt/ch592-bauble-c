@@ -22,8 +22,10 @@
 
 /// AD types
 #define AD_FLAGS            0x01
+#define AD_UUID16_COMPLETE  0x03
 #define AD_NAME_SHORT       0x08
 #define AD_NAME_COMPLETE    0x09
+#define AD_APPEARANCE       0x19
 #define AD_MANUFACTURER     0xFF
 
 #define ADV_FLAGS_LE_GENERAL_DISC   0x02

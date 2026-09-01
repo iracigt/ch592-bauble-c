@@ -120,5 +120,13 @@ int main()
                ble_counters.connects, ble_counters.disconnects,
                ble_counters.conn_events, ble_counters.conn_rx,
                ble_counters.conn_misses, ble_counters.mic_fails);
+
+        printf("  ctrl=%d(%02x) smp=%d(%02x->%02x err=%02x) enc=%d(miss=%d st=%d) drop=%d(%02x/%02x)\n",
+               ble_counters.ctrl_rx, ble_counters.ctrl_op,
+               ble_counters.smp_rx, ble_counters.smp_op,
+               ble_counters.smp_rsp, ble_counters.smp_err,
+               ble_counters.enc_reqs, ble_counters.key_missing,
+               ble_counters.enc_state,
+               ble_counters.drops, ble_counters.drop_hdr, ble_counters.drop_op);
     }
 }

@@ -577,6 +577,9 @@ static void conn_handle_control(uint8_t len) {
     const uint8_t *req = &rx_buf[2];
     uint8_t *rsp = &data_pdu[2];
 
+    ble_counters.ctrl_rx++;
+    ble_counters.ctrl_op = req[0];
+
     switch(req[0]) {
         case LL_TERMINATE_IND:
             // Acknowledge, then drop the connection once that has gone out
@@ -620,9 +623,12 @@ static void conn_handle_control(uint8_t len) {
             // the diversifier and of the initialization vector
             if(len < 23) break;
 
+            ble_counters.enc_reqs++;
+
             uint8_t ltk[16];
             if(!smp_get_stk(ltk)) {
                 // Nothing was paired, so there is no key to start with
+                ble_counters.key_missing++;
                 rsp[0] = LL_REJECT_IND;
                 rsp[1] = LL_ERR_PIN_OR_KEY_MISSING;
                 conn_load_control(2);
@@ -731,7 +737,13 @@ static void l2cap_recv(const uint8_t *frame, uint8_t len) {
             break;
 
         case L2CAP_CID_SMP:
+            ble_counters.smp_rx++;
+            ble_counters.smp_op = payload_len ? payload[0] : 0;
             n = smp_request(payload, payload_len, out, out_max);
+            if(n) {
+                ble_counters.smp_rsp = out[0];
+                if(out[0] == SMP_PAIRING_FAILED) ble_counters.smp_err = out[1];
+            }
             break;
 
         default:
@@ -893,6 +905,9 @@ static bool conn_on_rx_done(bool crc_ok) {
             // Something arrived that we have no room to answer, either
             // because the last answer is unacknowledged or because it is a
             // frame we have not finished sending
+            ble_counters.drops++;
+            ble_counters.drop_hdr = rx_buf[0];
+            ble_counters.drop_op = rx_buf[1] ? rx_buf[2] : 0;
             ble_status_set(BLE_STATUS_ERROR);
         }
         else {
@@ -923,6 +938,10 @@ static bool conn_on_rx_done(bool crc_ok) {
     // Nothing else has claimed the PDU and a frame is still going out: the
     // next fragment of it rides this event
     if(tx_len == 0 && tx_frame_len != 0) conn_load_fragment();
+
+    // The handshake only ever moves on in here, so this is the one place it
+    // has to be published for the application to read
+    ble_counters.enc_state = enc_state;
 
     conn_load_pdu();
     conn_arm_tx();

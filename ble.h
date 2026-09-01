@@ -92,6 +92,18 @@ typedef struct {
     uint8_t creq_hdr;   ///< header of the last of those
     uint8_t creq_len;   ///< its length
     uint8_t creq_crc;   ///< and whether its CRC checked out
+    int drops;          ///< requests dropped because the last answer was unsent
+    uint8_t drop_hdr;   ///< header of the last dropped PDU
+    uint8_t drop_op;    ///< its first payload byte, so the opcode or the length
+    int ctrl_rx;        ///< LL control PDUs received
+    uint8_t ctrl_op;    ///< opcode of the last of them
+    int smp_rx;         ///< SMP PDUs received
+    uint8_t smp_op;     ///< opcode of the last of them
+    uint8_t smp_rsp;    ///< opcode of the last SMP PDU we answered with
+    uint8_t smp_err;    ///< reason of the last pairing failure we sent
+    int enc_reqs;       ///< LL_ENC_REQs received
+    int key_missing;    ///< of those, ones rejected for having no key yet
+    uint8_t enc_state;  ///< where the encryption handshake has got to
 } ble_counters_t;
 
 extern ble_counters_t ble_counters;

@@ -218,18 +218,32 @@ static uint8_t att_find_by_type(const uint8_t *req, uint8_t len, uint8_t *rsp, u
     return 1 + n * 4;
 }
 
-static uint8_t att_read(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t rsp_max) {
-    if(len != 3) return att_error(rsp, req[0], 0, ATT_ERR_INVALID_PDU);
-
-    uint16_t handle = get_u16(&req[1]);
+/// Read all or part of an attribute value. Offset is nonzero only for a read
+/// blob, which is how a client collects a value too long for one response.
+static uint8_t att_read_at(const uint8_t *req, uint16_t handle, uint16_t offset,
+                           uint8_t *rsp, uint8_t rsp_max) {
     const gatt_attr_t *a = attr_by_handle(handle);
     if(!a) return att_error(rsp, req[0], handle, ATT_ERR_INVALID_HANDLE);
 
-    uint8_t n = a->len;
+    // An offset of exactly the length is legal and returns nothing, which is
+    // how a client learns it has read the whole value
+    if(offset > a->len) return att_error(rsp, req[0], handle, ATT_ERR_INVALID_OFFSET);
+
+    uint8_t n = a->len - offset;
     if(n > rsp_max - 1) n = rsp_max - 1;
-    rsp[0] = ATT_READ_RSP;
-    memcpy(&rsp[1], a->value, n);
+    rsp[0] = (req[0] == ATT_READ_BLOB_REQ) ? ATT_READ_BLOB_RSP : ATT_READ_RSP;
+    memcpy(&rsp[1], a->value + offset, n);
     return 1 + n;
+}
+
+static uint8_t att_read(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t rsp_max) {
+    if(len != 3) return att_error(rsp, req[0], 0, ATT_ERR_INVALID_PDU);
+    return att_read_at(req, get_u16(&req[1]), 0, rsp, rsp_max);
+}
+
+static uint8_t att_read_blob(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t rsp_max) {
+    if(len != 5) return att_error(rsp, req[0], 0, ATT_ERR_INVALID_PDU);
+    return att_read_at(req, get_u16(&req[1]), get_u16(&req[3]), rsp, rsp_max);
 }
 
 /// Handle both the write request and the write command, which differ only in
@@ -289,6 +303,9 @@ uint8_t gatt_att_request(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t 
 
         case ATT_READ_REQ:
             return att_read(req, len, rsp, rsp_max);
+
+        case ATT_READ_BLOB_REQ:
+            return att_read_blob(req, len, rsp, rsp_max);
 
         case ATT_WRITE_REQ:
         case ATT_WRITE_CMD:

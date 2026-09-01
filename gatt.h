@@ -79,6 +79,14 @@ uint8_t gatt_att_request(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t 
 bool gatt_notify(uint16_t handle);
 
 /**
+ * Whether a client has subscribed to a characteristic
+ *
+ * @param handle the characteristic value handle
+ * @return true if notifications are enabled on it
+ */
+bool gatt_notify_enabled(uint16_t handle);
+
+/**
  * The attribute a client wrote most recently
  *
  * Meaningful once BLE_STATUS_ATT_WRITE has been seen in the status register.

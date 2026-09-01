@@ -1,6 +1,7 @@
 #include "ch32fun.h"
 #include "ble.h"
 #include "gatt.h"
+#include "hid.h"
 #include <stdio.h>
 
 #define LED_PIN PA8
@@ -32,6 +33,12 @@ void blink(int n) {
 }
 
 
+/// Main loop ticks left before the greeting is typed, so there is time to put
+/// the cursor in a text box after subscribing. Zero once it has been sent.
+static int greet_ticks = 0;
+
+#define GREET_DELAY_TICKS 500 // 10 ms per tick, so five seconds
+
 /// Handle whatever the stack has reported since we last looked
 static void handle_ble_events() {
     uint32_t status = ble_status();
@@ -44,6 +51,14 @@ static void handle_ble_events() {
 
     if(status & BLE_STATUS_ENCRYPTED) {
         printf("encrypted\n");
+    }
+
+    // The status does not say which characteristic was subscribed to, so ask
+    // about the one we care about
+    if(status & (BLE_STATUS_NOTIFY_ENABLED | BLE_STATUS_NOTIFY_DISABLED)) {
+        bool on = gatt_notify_enabled(GATT_HANDLE_REPORT_IN);
+        printf("keyboard %s\n", on ? "subscribed" : "unsubscribed");
+        greet_ticks = on ? GREET_DELAY_TICKS : 0;
     }
 
     if(status & BLE_STATUS_DISCONNECTED) {
@@ -84,6 +99,13 @@ int main()
         // Poll often enough to react promptly; report far less often
         for(int i = 0; i < 50; i++) {
             handle_ble_events();
+
+            if(greet_ticks && --greet_ticks == 0) {
+                printf("typing\n");
+                hid_type("hello from bauble\n");
+            }
+
+            hid_poll();
             Delay_Ms(10);
         }
 

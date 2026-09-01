@@ -459,6 +459,11 @@ bool gatt_notify(uint16_t handle) {
     return ble_send_l2cap(L2CAP_CID_ATT, pdu, 3 + n);
 }
 
+bool gatt_notify_enabled(uint16_t handle) {
+    const gatt_attr_t *a = attr_by_handle(handle);
+    return a && a->cccd && (a->cccd[0] & 0x01);
+}
+
 uint16_t gatt_written_handle() {
     return written_handle;
 }

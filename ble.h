@@ -104,6 +104,9 @@ typedef struct {
     int enc_reqs;       ///< LL_ENC_REQs received
     int key_missing;    ///< of those, ones rejected for having no key yet
     uint8_t enc_state;  ///< where the encryption handshake has got to
+    int l2cap_tx;       ///< frames the application queued for sending
+    int l2cap_busy;     ///< frames it could not queue because one was in flight
+    int frags;          ///< fragments loaded into a connection event
 } ble_counters_t;
 
 extern ble_counters_t ble_counters;

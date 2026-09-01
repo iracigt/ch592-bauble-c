@@ -128,5 +128,9 @@ int main()
                ble_counters.enc_reqs, ble_counters.key_missing,
                ble_counters.enc_state,
                ble_counters.drops, ble_counters.drop_hdr, ble_counters.drop_op);
+
+        printf("  l2cap tx=%d busy=%d frags=%d\n",
+               ble_counters.l2cap_tx, ble_counters.l2cap_busy,
+               ble_counters.frags);
     }
 }

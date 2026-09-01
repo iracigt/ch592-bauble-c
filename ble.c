@@ -546,13 +546,16 @@ static void conn_load_fragment() {
     uint8_t n = tx_frame_len - tx_frame_sent;
     if(n > room) n = room;
 
+    ble_counters.frags++;
     memcpy(&data_pdu[2], &tx_frame[tx_frame_sent], n);
     tx_llid = (tx_frame_sent == 0) ? LLID_START : LLID_CONTINUATION;
     tx_len = n;
     tx_frame_sent += n;
 }
 
-/// Start sending an L2CAP frame, which must not already be in progress
+/// Queue an L2CAP frame, which must not already be in progress. The first
+/// fragment is not loaded here: the connection event does that, so that only
+/// the interrupt ever touches the data PDU.
 static void conn_send_frame(uint16_t cid, const uint8_t *payload, uint8_t len) {
     tx_frame[0] = len;
     tx_frame[1] = 0;
@@ -562,7 +565,6 @@ static void conn_send_frame(uint16_t cid, const uint8_t *payload, uint8_t len) {
 
     tx_frame_len = L2CAP_HDR_LEN + len;
     tx_frame_sent = 0;
-    conn_load_fragment();
 }
 
 /// Load a control PDU of the given payload length for transmission
@@ -766,12 +768,20 @@ bool ble_send_l2cap(uint16_t cid, const uint8_t *data, uint8_t len) {
     if(len > ATT_MTU) return false;
 
     // The connection event that carries this runs from interrupt context and
-    // shares the one data PDU, so claim it with interrupts off
+    // owns the data PDU. Queueing the frame is all we may do from here: the
+    // radio can already be armed with a PDU whose header says how long it is,
+    // so loading a fragment now would put our payload behind a header that
+    // does not describe it, and the acknowledgement of that packet would then
+    // retire a frame that never went out.
     bool sent = false;
     __disable_irq();
     if(ll_state == LL_STATE_CONNECTED && tx_len == 0 && tx_frame_len == 0) {
         conn_send_frame(cid, data, len);
+        ble_counters.l2cap_tx++;
         sent = true;
+    }
+    else {
+        ble_counters.l2cap_busy++;
     }
     __enable_irq();
     return sent;

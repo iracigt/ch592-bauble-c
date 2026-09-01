@@ -404,6 +404,10 @@ static uint8_t att_write(const uint8_t *req, uint8_t len, uint8_t *rsp) {
 uint8_t gatt_att_request(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t rsp_max) {
     if(len < 1) return 0;
 
+    // Never answer with more than we said we would, so that a response of
+    // MTU-1 bytes reliably means there is more of the value to come
+    if(rsp_max > ATT_MTU) rsp_max = ATT_MTU;
+
     switch(req[0]) {
         case ATT_EXCHANGE_MTU_REQ:
             // We only ever speak the default MTU, whatever the client offers

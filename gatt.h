@@ -4,8 +4,13 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/// Default ATT MTU, which is all we support: an ATT PDU then fits in a single
-/// link layer data PDU, so nothing ever has to be fragmented
+/// Default ATT MTU, which is all we speak. A PDU this long does not fit in one
+/// data PDU once the L2CAP header and the encryption check are taken out of
+/// the 27 byte payload, so the link layer fragments it. The default has to be
+/// honoured rather than reduced: a client only asks for the rest of a long
+/// value when a read response is exactly MTU-1 bytes, and a client is free
+/// never to negotiate, as BlueZ does not, so a smaller MTU here just makes a
+/// truncated value look complete.
 #define ATT_MTU 23
 
 /// ATT opcodes

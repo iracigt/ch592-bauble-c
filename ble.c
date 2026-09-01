@@ -187,6 +187,13 @@ static bool conn_resume_event;
 static uint8_t tx_llid;
 static uint8_t tx_len;
 
+/// An L2CAP frame on its way out. A frame can be longer than one data PDU
+/// holds, so it is kept here and sent a fragment per connection event: the
+/// first as a start PDU, the rest as continuations.
+static uint8_t tx_frame[L2CAP_HDR_LEN + ATT_MTU];
+static uint8_t tx_frame_len;    ///< length of the whole frame, 0 if none
+static uint8_t tx_frame_sent;   ///< how much of it the central has taken
+
 /// A channel map or connection update the central has scheduled, to be
 /// applied at the connection event with the matching counter
 static bool chan_map_pending;
@@ -483,6 +490,8 @@ static void conn_accept() {
     conn_terminating = false;
     tx_llid = LLID_CONTINUATION;
     tx_len = 0;
+    tx_frame_len = 0;
+    tx_frame_sent = 0;
     enc_state = ENC_OFF;
     rf_crypt_off();
     // The first connection event is event zero
@@ -526,6 +535,34 @@ static void conn_arm_rx() {
 static void conn_load_pdu() {
     data_pdu[0] = tx_llid | (conn_nesn << 2) | (conn_sn << 3);
     data_pdu[1] = tx_len;
+}
+
+/// Load as much of the outgoing frame as a data PDU has room for. The check
+/// takes four of those bytes once the link is encrypted.
+static void conn_load_fragment() {
+    uint8_t room = CONN_MAX_PAYLOAD;
+    if(enc_state == ENC_ON) room -= CCM_MIC_LEN;
+
+    uint8_t n = tx_frame_len - tx_frame_sent;
+    if(n > room) n = room;
+
+    memcpy(&data_pdu[2], &tx_frame[tx_frame_sent], n);
+    tx_llid = (tx_frame_sent == 0) ? LLID_START : LLID_CONTINUATION;
+    tx_len = n;
+    tx_frame_sent += n;
+}
+
+/// Start sending an L2CAP frame, which must not already be in progress
+static void conn_send_frame(uint16_t cid, const uint8_t *payload, uint8_t len) {
+    tx_frame[0] = len;
+    tx_frame[1] = 0;
+    tx_frame[2] = cid & 0xff;
+    tx_frame[3] = cid >> 8;
+    memcpy(&tx_frame[L2CAP_HDR_LEN], payload, len);
+
+    tx_frame_len = L2CAP_HDR_LEN + len;
+    tx_frame_sent = 0;
+    conn_load_fragment();
 }
 
 /// Load a control PDU of the given payload length for transmission
@@ -681,10 +718,11 @@ static void l2cap_recv(const uint8_t *frame, uint8_t len) {
         return;
     }
 
+    // The answer is built at full MTU and fragmented on the way out, so the
+    // room in one data PDU does not limit it
     const uint8_t *payload = &frame[L2CAP_HDR_LEN];
-    uint8_t *out = &data_pdu[2 + L2CAP_HDR_LEN];
-    uint8_t out_max = CONN_MAX_PAYLOAD - L2CAP_HDR_LEN;
-    if(enc_state != ENC_OFF) out_max -= CCM_MIC_LEN;
+    uint8_t *out = &tx_frame[L2CAP_HDR_LEN];
+    uint8_t out_max = ATT_MTU;
     uint8_t n = 0;
 
     switch(cid) {
@@ -702,31 +740,25 @@ static void l2cap_recv(const uint8_t *frame, uint8_t len) {
 
     if(n == 0) return;
 
-    data_pdu[2] = n;
-    data_pdu[3] = 0;
-    data_pdu[4] = cid & 0xff;
-    data_pdu[5] = cid >> 8;
-    tx_llid = LLID_START;
-    tx_len = L2CAP_HDR_LEN + n;
+    // The response is already sitting in the frame buffer's payload
+    tx_frame[0] = n;
+    tx_frame[1] = 0;
+    tx_frame[2] = cid & 0xff;
+    tx_frame[3] = cid >> 8;
+    tx_frame_len = L2CAP_HDR_LEN + n;
+    tx_frame_sent = 0;
+    conn_load_fragment();
 }
 
 bool ble_send_l2cap(uint16_t cid, const uint8_t *data, uint8_t len) {
-    uint8_t room = CONN_MAX_PAYLOAD - L2CAP_HDR_LEN;
-    if(enc_state != ENC_OFF) room -= CCM_MIC_LEN;
-    if(len > room) return false;
+    if(len > ATT_MTU) return false;
 
     // The connection event that carries this runs from interrupt context and
     // shares the one data PDU, so claim it with interrupts off
     bool sent = false;
     __disable_irq();
-    if(ll_state == LL_STATE_CONNECTED && tx_len == 0) {
-        data_pdu[2] = len;
-        data_pdu[3] = 0;
-        data_pdu[4] = cid & 0xff;
-        data_pdu[5] = cid >> 8;
-        memcpy(&data_pdu[2 + L2CAP_HDR_LEN], data, len);
-        tx_llid = LLID_START;
-        tx_len = L2CAP_HDR_LEN + len;
+    if(ll_state == LL_STATE_CONNECTED && tx_len == 0 && tx_frame_len == 0) {
+        conn_send_frame(cid, data, len);
         sent = true;
     }
     __enable_irq();
@@ -823,6 +855,12 @@ static bool conn_on_rx_done(bool crc_ok) {
         if(enc_state == ENC_ON && tx_len != 0) tx_count++;
         tx_llid = LLID_CONTINUATION;
         tx_len = 0;
+
+        // The central has taken all of the frame, so the buffer is free again
+        if(tx_frame_sent == tx_frame_len) {
+            tx_frame_len = 0;
+            tx_frame_sent = 0;
+        }
     }
 
     if(sn == conn_nesn) {
@@ -851,8 +889,10 @@ static bool conn_on_rx_done(bool crc_ok) {
         // Only answer once the last answer is off our hands. A central will
         // not ask again before acknowledging, so this only drops requests
         // that were out of turn anyway.
-        if(tx_len != 0) {
-            // Something arrived that we have no room to answer
+        if(tx_len != 0 || tx_frame_len != 0) {
+            // Something arrived that we have no room to answer, either
+            // because the last answer is unacknowledged or because it is a
+            // frame we have not finished sending
             ble_status_set(BLE_STATUS_ERROR);
         }
         else {
@@ -879,6 +919,10 @@ static bool conn_on_rx_done(bool crc_ok) {
         conn_load_control(1);
         enc_state = ENC_STARTING;
     }
+
+    // Nothing else has claimed the PDU and a frame is still going out: the
+    // next fragment of it rides this event
+    if(tx_len == 0 && tx_frame_len != 0) conn_load_fragment();
 
     conn_load_pdu();
     conn_arm_tx();

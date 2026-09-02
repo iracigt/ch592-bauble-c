@@ -229,6 +229,21 @@ static uint16_t group_end(unsigned idx) {
     return attrs[NUM_ATTRS - 1].handle;
 }
 
+/// First handle of the HID service, which runs to the end of the table
+#define HID_FIRST_HANDLE 0x0010
+
+/// Whether an attribute may not be used yet because the link is in the clear.
+/// HID over GATT allows the values of the HID service only on an encrypted
+/// link, and answering ATT_ERR_INSUFFICIENT_AUTH is what makes a host pair:
+/// iOS never starts pairing on its own, so without this it stays connected
+/// and silently drops every report. Declarations stay readable so that
+/// service discovery still completes before pairing.
+static bool attr_blocked(const gatt_attr_t *a) {
+    if(a->handle < HID_FIRST_HANDLE) return false;
+    if(a->type == UUID_PRIMARY_SERVICE || a->type == UUID_CHARACTERISTIC) return false;
+    return !ble_encrypted();
+}
+
 /// Build an error response, which is always the same length
 static uint8_t att_error(uint8_t *rsp, uint8_t opcode, uint16_t handle, uint8_t err) {
     rsp[0] = ATT_ERROR_RSP;
@@ -291,6 +306,9 @@ static uint8_t att_read_by_type(const uint8_t *req, uint8_t len, uint8_t *rsp, u
     for(unsigned i = 0; i < NUM_ATTRS; i++) {
         if(attrs[i].handle < start || attrs[i].handle > end) continue;
         if(attrs[i].type != type) continue;
+        if(attr_blocked(&attrs[i])) {
+            return att_error(rsp, req[0], attrs[i].handle, ATT_ERR_INSUFFICIENT_AUTH);
+        }
 
         if(n == 0) entry_len = 2 + attrs[i].len;
         else if(entry_len != 2 + attrs[i].len) break;
@@ -371,6 +389,7 @@ static uint8_t att_read_at(const uint8_t *req, uint16_t handle, uint16_t offset,
                            uint8_t *rsp, uint8_t rsp_max) {
     const gatt_attr_t *a = attr_by_handle(handle);
     if(!a) return att_error(rsp, req[0], handle, ATT_ERR_INVALID_HANDLE);
+    if(attr_blocked(a)) return att_error(rsp, req[0], handle, ATT_ERR_INSUFFICIENT_AUTH);
 
     // An offset of exactly the length is legal and returns nothing, which is
     // how a client learns it has read the whole value
@@ -408,6 +427,9 @@ static uint8_t att_write(const uint8_t *req, uint8_t len, uint8_t *rsp) {
     }
     if(!a->writable) {
         return respond ? att_error(rsp, req[0], handle, ATT_ERR_WRITE_NOT_PERMITTED) : 0;
+    }
+    if(attr_blocked(a)) {
+        return respond ? att_error(rsp, req[0], handle, ATT_ERR_INSUFFICIENT_AUTH) : 0;
     }
 
     uint8_t n = len - 3;

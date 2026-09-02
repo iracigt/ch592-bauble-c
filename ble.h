@@ -200,4 +200,11 @@ void ble_adv_stop();
  */
 bool ble_send_l2cap(uint16_t cid, const uint8_t *data, uint8_t len);
 
+/**
+ * Whether the connection is encrypted in both directions
+ *
+ * @return true once the encryption start handshake has completed
+ */
+bool ble_encrypted();
+
 #endif

@@ -10,6 +10,8 @@
 #define SMP_PAIRING_CONFIRM         0x03
 #define SMP_PAIRING_RANDOM          0x04
 #define SMP_PAIRING_FAILED          0x05
+#define SMP_ENCRYPTION_INFO         0x06
+#define SMP_MASTER_IDENT            0x07
 
 /// SMP error codes
 #define SMP_ERR_OOB_NOT_AVAILABLE   0x02
@@ -20,8 +22,11 @@
 #define SMP_ERR_CMD_NOT_SUPPORTED   0x07
 #define SMP_ERR_UNSPECIFIED         0x08
 
-/// Length of a short term key, in bytes
+/// Length of an encryption key, in bytes
 #define SMP_KEY_LEN 16
+
+/// Longest key distribution PDU: the opcode and the long term key
+#define SMP_KEY_PDU_LEN (1 + SMP_KEY_LEN)
 
 /**
  * Tell the pairing code who is on the other end of a new connection
@@ -49,14 +54,31 @@ void smp_conn_start(const uint8_t peer_addr[6], bool peer_random,
 uint8_t smp_request(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t rsp_max);
 
 /**
- * Fetch the short term key the pairing exchange arrived at
+ * Fetch the key the central is asking to encrypt with
  *
- * Valid once the random values have been exchanged, which is where the
- * central starts encryption.
+ * The pairing exchange's own short term key is the one asked for with both
+ * identifiers zero, which is what happens at the end of pairing. Anything
+ * else is a reconnection, and has to match the bond pairing left behind.
  *
- * @param stk where to put the key, least significant byte first
- * @return true if pairing has got far enough for there to be one
+ * @param rand the random number from the encryption request
+ * @param ediv the diversifier from the encryption request
+ * @param key where to put the key, least significant byte first
+ * @return true if there is a key for those identifiers
  */
-bool smp_get_stk(uint8_t stk[SMP_KEY_LEN]);
+bool smp_get_enc_key(const uint8_t rand[8], const uint8_t ediv[2],
+                     uint8_t key[SMP_KEY_LEN]);
+
+/**
+ * Take the next key the pairing agreed to distribute
+ *
+ * The keys go to the central over the encrypted link once pairing is done,
+ * one PDU at a time, which is what makes the bond it keeps. There is nothing
+ * to send unless the central asked to bond.
+ *
+ * @param out buffer for the PDU, starting with its opcode
+ * @param max space available, at least SMP_KEY_PDU_LEN
+ * @return length of the PDU, or 0 if there is nothing left to send
+ */
+uint8_t smp_next_key_pdu(uint8_t *out, uint8_t max);
 
 #endif

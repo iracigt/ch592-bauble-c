@@ -28,16 +28,23 @@
 /// Out of band data is not available
 #define SMP_OOB_NOT_PRESENT         0x00
 
-/// Authentication requirements: bonding is not offered, and we cannot do MITM
-/// protection or Secure Connections
-#define SMP_AUTH_REQ                0x00
+/// Authentication requirements: we bond, but we cannot do MITM protection or
+/// Secure Connections. Bonding is what lets a central keep a key and come
+/// back to it, which a host will not use a HID device without.
+#define SMP_AUTH_REQ                0x01
+
+/// Bonding flags of the authentication requirements byte
+#define SMP_AUTH_BONDING_MASK       0x03
+#define SMP_AUTH_BONDING            0x01
 
 /// The only key size we accept, in bytes
 #define SMP_MAX_KEY_SIZE            16
 
-/// Neither side needs to distribute any keys: without bonding there is
-/// nothing to keep, and the short term key comes out of the exchange itself
-#define SMP_KEY_DIST                0x00
+/// Key distribution flags. We give out a long term key and ask for nothing:
+/// the central identifies itself by the key identifiers when it reconnects,
+/// so its identity key would buy us nothing.
+#define SMP_KEY_DIST_ENC            0x01
+#define SMP_KEY_DIST_NONE           0x00
 
 /// How far the exchange has got
 typedef enum {
@@ -68,6 +75,21 @@ static uint8_t mconfirm[16];
 
 /// The short term key the exchange arrives at
 static uint8_t stk[SMP_KEY_LEN];
+
+/// The bond the last pairing left behind: a long term key of our choosing and
+/// the two identifiers the central names it by when it reconnects. It
+/// outlives the connection it was made on, but not a reset.
+static bool bonded;
+static uint8_t ltk[SMP_KEY_LEN];
+static uint8_t ediv[2];
+static uint8_t erand[8];
+
+/// Key distribution PDUs still to hand to the central, counted down as they
+/// are taken: the long term key first, then the identifiers for it
+static uint8_t keys_left;
+
+/// Whether this pairing agreed that we hand over a long term key
+static bool distribute;
 
 /// The temporary key: Just Works means it is zero
 static const uint8_t tk[16] = { 0 };
@@ -145,6 +167,8 @@ void smp_conn_start(const uint8_t peer_addr[6], bool peer_random,
     init_addr_type = peer_random ? 1 : 0;
     resp_addr_type = own_random ? 1 : 0;
     memset(stk, 0, sizeof(stk));
+    distribute = false;
+    keys_left = 0;
 }
 
 uint8_t smp_request(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t rsp_max) {
@@ -162,8 +186,13 @@ uint8_t smp_request(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t rsp_m
             pres[2] = SMP_OOB_NOT_PRESENT;
             pres[3] = SMP_AUTH_REQ;
             pres[4] = SMP_MAX_KEY_SIZE;
-            pres[5] = SMP_KEY_DIST;    // what the initiator should send us
-            pres[6] = SMP_KEY_DIST;    // and what we will send it
+            pres[5] = SMP_KEY_DIST_NONE;   // what the initiator should send us
+
+            // and what we will send it: a long term key, if it wants to bond
+            // and asked us for one
+            distribute = (req[3] & SMP_AUTH_BONDING_MASK) == SMP_AUTH_BONDING
+                         && (req[6] & SMP_KEY_DIST_ENC) != 0;
+            pres[6] = distribute ? SMP_KEY_DIST_ENC : SMP_KEY_DIST_NONE;
 
             smp_state = SMP_STATE_CONFIRM;
             memcpy(rsp, pres, SMP_PAIRING_PDU_LEN);
@@ -199,6 +228,15 @@ uint8_t smp_request(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t rsp_m
             smp_s1(tk, srand, mrand, stk);
             smp_state = SMP_STATE_DONE;
 
+            // The bond is ours to invent: the central keeps whatever we hand
+            // it and asks for it back by the identifiers we choose here
+            if(distribute) {
+                rand_bytes(ltk, sizeof(ltk));
+                rand_bytes(ediv, sizeof(ediv));
+                rand_bytes(erand, sizeof(erand));
+                keys_left = 2;
+            }
+
             rsp[0] = SMP_PAIRING_RANDOM;
             memcpy(&rsp[1], srand, 16);
             return 1 + 16;
@@ -213,8 +251,44 @@ uint8_t smp_request(const uint8_t *req, uint8_t len, uint8_t *rsp, uint8_t rsp_m
     }
 }
 
-bool smp_get_stk(uint8_t out[SMP_KEY_LEN]) {
-    if(smp_state != SMP_STATE_DONE) return false;
-    memcpy(out, stk, SMP_KEY_LEN);
+bool smp_get_enc_key(const uint8_t rand[8], const uint8_t div[2],
+                     uint8_t key[SMP_KEY_LEN]) {
+    bool zero = div[0] == 0 && div[1] == 0;
+    for(int i = 0; i < 8; i++) if(rand[i]) zero = false;
+
+    if(zero) {
+        // The end of pairing, where the key is the one the exchange just
+        // arrived at rather than anything either side has kept
+        if(smp_state != SMP_STATE_DONE) return false;
+        memcpy(key, stk, SMP_KEY_LEN);
+        return true;
+    }
+
+    if(!bonded) return false;
+    if(memcmp(rand, erand, 8) != 0) return false;
+    if(memcmp(div, ediv, 2) != 0) return false;
+    memcpy(key, ltk, SMP_KEY_LEN);
     return true;
+}
+
+uint8_t smp_next_key_pdu(uint8_t *out, uint8_t max) {
+    if(smp_state != SMP_STATE_DONE || keys_left == 0) return 0;
+
+    if(keys_left == 2) {
+        if(max < 1 + SMP_KEY_LEN) return 0;
+        out[0] = SMP_ENCRYPTION_INFO;
+        memcpy(&out[1], ltk, SMP_KEY_LEN);
+        keys_left = 1;
+        return 1 + SMP_KEY_LEN;
+    }
+
+    if(max < 1 + 2 + 8) return 0;
+    out[0] = SMP_MASTER_IDENT;
+    memcpy(&out[1], ediv, 2);
+    memcpy(&out[3], erand, 8);
+    keys_left = 0;
+
+    // The central has everything it needs to come back to this key
+    bonded = true;
+    return 1 + 2 + 8;
 }

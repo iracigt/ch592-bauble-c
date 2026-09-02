@@ -229,6 +229,10 @@ void ble_status_clear(uint32_t mask) {
     __enable_irq();
 }
 
+bool ble_encrypted() {
+    return enc_state == ENC_ON;
+}
+
 void ble_status_set(uint32_t mask) {
     ble_status_reg |= mask;
 }
@@ -627,8 +631,10 @@ static void conn_handle_control(uint8_t len) {
 
             ble_counters.enc_reqs++;
 
+            // The key is named by the random number and diversifier that
+            // follow the opcode; both are zero at the end of pairing
             uint8_t ltk[16];
-            if(!smp_get_stk(ltk)) {
+            if(!smp_get_enc_key(&req[1], &req[9], ltk)) {
                 // Nothing was paired, so there is no key to start with
                 ble_counters.key_missing++;
                 rsp[0] = LL_REJECT_IND;
@@ -947,6 +953,14 @@ static bool conn_on_rx_done(bool crc_ok) {
         data_pdu[2] = LL_START_ENC_REQ;
         conn_load_control(1);
         enc_state = ENC_STARTING;
+    }
+
+    // Once the link is encrypted, hand over the keys pairing agreed to
+    // distribute, one frame at a time as the buffer comes free
+    if(enc_state == ENC_ON && tx_len == 0 && tx_frame_len == 0) {
+        uint8_t pdu[SMP_KEY_PDU_LEN];
+        uint8_t n = smp_next_key_pdu(pdu, sizeof(pdu));
+        if(n) conn_send_frame(L2CAP_CID_SMP, pdu, n);
     }
 
     // Nothing else has claimed the PDU and a frame is still going out: the

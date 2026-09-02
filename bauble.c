@@ -12,7 +12,7 @@
 // Button is between PB22 and GND, no external pull
 #define BTN_PIN PB22
 
-/// Random static address (top two bits of the MSB must be 1)
+/// "Random" static address (top two bits of the MSB must be 1)
 static const uint8_t ble_addr[6] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0xC0 };
 
 static const uint8_t scan_rsp_data[] = {
@@ -36,9 +36,6 @@ void blink(int n) {
     }
 }
 
-
-/// Main loop ticks left before the greeting is typed, so there is time to put
-/// the cursor in a text box after subscribing. Zero once it has been sent.
 static int greet_ticks = 0;
 
 #define GREET_DELAY_TICKS 100 // 10 ms per tick, so one second

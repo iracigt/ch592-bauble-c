@@ -17,12 +17,31 @@ tightening, since the lead is paid as receive time on every connection event.
 to keep listening. Any packet in the advertising receive window therefore ends
 it, including another device's traffic and noise that fails CRC.
 
-## Pairing is Just Works only, and nothing is kept
+## Pairing is Just Works only, and the bond does not survive a reset
 
 Legacy pairing with a temporary key of zero, so there is no protection against
-a man in the middle. Bonding is declined, so the key is thrown away with the
-connection and a reconnection runs in the clear until the central pairs again.
-LE Secure Connections needs P-256, which the hardware does not help with.
+a man in the middle. The bond is kept in RAM, so a reconnection re-uses the key
+but a reset loses it and the central has to pair again.
+
+## iOS will not use the keyboard, because it needs Secure Connections
+
+iOS reads a HID characteristic, is refused with `ATT_ERR_INSUFFICIENT_AUTH`,
+and pairs, which is what Apple's accessory guidelines ask for. Legacy pairing
+then runs to completion, as Just Works and as passkey entry alike -- both
+confirm values check out on the air -- and iOS answers our pairing random with
+`LL_TERMINATE_IND` instead of `LL_ENC_REQ`, immediately and without a pairing
+failure. The same firmware pairs, bonds and encrypts with BlueZ, and typing
+works there.
+
+The difference is the Secure Connection bit iOS sets in its pairing request and
+we clear. iOS has required LE Secure Connections for HID since iOS 9, and other
+projects hit the same wall: the ESPHome BLE keyboard component carries a legacy
+mode for Windows and a secure connections mode because "legacy mode does not
+work on iOS".
+
+Supporting it means P-256 ECDH, AES-CMAC, the f4/f5/f6/g2 functions and the
+public key and DHKey check PDUs. There is no ECC accelerator on this part, so
+the curve arithmetic would be software.
 
 ## Encrypted frames have four bytes less room
 

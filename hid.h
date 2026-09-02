@@ -5,6 +5,7 @@
 #include <stdbool.h>
 
 /// Modifier bits of the input report's first byte
+#define HID_MOD_NONE        0x00
 #define HID_MOD_LEFT_CTRL   0x01
 #define HID_MOD_LEFT_SHIFT  0x02
 #define HID_MOD_LEFT_ALT    0x04
@@ -54,13 +55,17 @@ bool hid_report(uint8_t mods, const uint8_t *keys, uint8_t n_keys);
 bool hid_tap(uint8_t mods, uint8_t key);
 
 /**
- * Queue the keystrokes that type a string
+ * Type a string
+ *
+ * The string is longer than the queue holds, more often than not, so it is
+ * fed in as reports go out. That means it is read long after this returns and
+ * so has to outlive the typing; a string literal does.
  *
  * Printable ASCII only; anything else is skipped, except for a newline, which
  * is typed as enter.
  *
  * @param s the string to type
- * @return true if every keystroke fit in the queue
+ * @return true unless a string is already being typed
  */
 bool hid_type(const char *s);
 

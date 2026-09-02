@@ -7,6 +7,11 @@
 
 #define REPORT_LEN 8
 
+/// What is left of the string being typed, or NULL. The queue holds two
+/// reports per keystroke, so a string of any length has to be fed into it as
+/// room frees up rather than all at once.
+static const char *pending;
+
 /// Reports waiting for a connection event, oldest first
 static uint8_t queue[HID_QUEUE_LEN][REPORT_LEN];
 static uint8_t q_head = 0;  ///< next report to send
@@ -87,14 +92,24 @@ bool hid_tap(uint8_t mods, uint8_t key) {
     return true;
 }
 
-bool hid_type(const char *s) {
-    for(; *s; s++) {
-        uint8_t k = key_for_char(*s);
+/// Queue as many of the pending keystrokes as there is room for
+static void fill_from_pending() {
+    if(!pending) return;
+
+    for(; *pending; pending++) {
+        uint8_t k = key_for_char(*pending);
         if(!k) continue;
 
         uint8_t mods = (k & 0x80) ? HID_MOD_LEFT_SHIFT : 0;
-        if(!hid_tap(mods, k & 0x7f)) return false;
+        if(!hid_tap(mods, k & 0x7f)) return; // no room; the rest waits
     }
+    pending = NULL;
+}
+
+bool hid_type(const char *s) {
+    if(pending) return false;
+    pending = s;
+    fill_from_pending();
     return true;
 }
 
@@ -104,6 +119,8 @@ void hid_poll() {
         hid_flush();
         return;
     }
+
+    fill_from_pending();
     if(q_count == 0) return;
 
     if(!gatt_write(GATT_HANDLE_REPORT_IN, queue[q_head], REPORT_LEN)) return;
@@ -115,4 +132,5 @@ void hid_poll() {
 
 void hid_flush() {
     q_head = q_tail = q_count = 0;
+    pending = NULL;
 }

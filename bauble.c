@@ -4,9 +4,13 @@
 #include "hid.h"
 #include <stdio.h>
 
+// LED is on PA8 active low
 #define LED_PIN PA8
 #define LED_ON FUN_LOW
 #define LED_OFF FUN_HIGH
+
+// Button is between PB22 and GND, no external pull
+#define BTN_PIN PB22
 
 /// Random static address (top two bits of the MSB must be 1)
 static const uint8_t ble_addr[6] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0xC0 };
@@ -37,7 +41,7 @@ void blink(int n) {
 /// the cursor in a text box after subscribing. Zero once it has been sent.
 static int greet_ticks = 0;
 
-#define GREET_DELAY_TICKS 500 // 10 ms per tick, so five seconds
+#define GREET_DELAY_TICKS 100 // 10 ms per tick, so one second
 
 /// Handle whatever the stack has reported since we last looked
 static void handle_ble_events() {
@@ -58,7 +62,6 @@ static void handle_ble_events() {
     if(status & (BLE_STATUS_NOTIFY_ENABLED | BLE_STATUS_NOTIFY_DISABLED)) {
         bool on = gatt_notify_enabled(GATT_HANDLE_REPORT_IN);
         printf("keyboard %s\n", on ? "subscribed" : "unsubscribed");
-        greet_ticks = on ? GREET_DELAY_TICKS : 0;
     }
 
     if(status & BLE_STATUS_DISCONNECTED) {
@@ -86,6 +89,7 @@ int main()
 
     funGpioInitAll();
     funPinMode( LED_PIN, GPIO_CFGLR_OUT_2Mhz_PP );
+    funPinMode( BTN_PIN, GPIO_CFGLR_IN_PU );
 
     blink(5);
     printf(".~ bauble ~.\n");
@@ -99,6 +103,12 @@ int main()
         // Poll often enough to react promptly; report far less often
         for(int i = 0; i < 50; i++) {
             handle_ble_events();
+
+            // Count down from when when button is released (HIGH)
+            // So reset to initial count while held (LOW)
+            if (!funDigitalRead(BTN_PIN) && gatt_notify_enabled(GATT_HANDLE_REPORT_IN)) {
+                greet_ticks = GREET_DELAY_TICKS;
+            }
 
             if(greet_ticks && --greet_ticks == 0) {
                 printf("typing\n");

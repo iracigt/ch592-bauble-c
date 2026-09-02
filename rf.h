@@ -10,7 +10,7 @@
 /**
  * Inter Frame Space, in microseconds
  * 
- * The mandated gap between the end of one packet and the start of its reply.
+ * The BLE specified gap between the end of one packet and the start of its reply.
  */
 #define RF_T_IFS 150
 
@@ -49,7 +49,7 @@ void rf_set_crcinit(uint32_t init);
 /**
  * Set a timer to fire after a delay
  * 
- * @param timer index of the timer to set (0-1)
+ * @param timer index of the timer to set
  * @param micros time from now in microseconds
  */
 void rf_set_timer(uint8_t timer, uint32_t micros);
@@ -57,7 +57,7 @@ void rf_set_timer(uint8_t timer, uint32_t micros);
 /**
  * Cancel a pending timer
  * 
- * @param timer index of the timer to cancel (0-1)
+ * @param timer index of the timer to cancel
  */
 void rf_clear_timer(uint8_t timer);
 
@@ -119,8 +119,6 @@ void rf_crypt_arm(bool tx, uint64_t counter);
 
 /**
  * Stop routing packets through the AES block
- *
- * Cancels any arm that has not been consumed.
  */
 void rf_crypt_off();
 
@@ -149,31 +147,20 @@ void rf_cancel();
  */
 int8_t rf_last_rssi();
 
-/* --- Callbacks, implemented by the link layer (ble.c) --- */
+/* --- Callbacks implemented by ble.c --- */
 
 /**
  * Called from interrupt context when a transmission completes
  * 
- * The turnaround is armed in hardware, so the sequence continues at RF_T_IFS
- * however long this takes to decide. Set the buffer for the next packet with
- * rf_set_rx_buf() before returning.
- * 
- * @return true to turn around and receive, false to end the sequence
+ * @return true to turn around and receive at T_IFS, false to end the sequence
  */
 bool rf_on_tx_done();
 
 /**
  * Called from interrupt context when a reception completes
  * 
- * The turnaround is armed in hardware, so the sequence continues at RF_T_IFS
- * however long this takes to decide. Choose what to send with
- * rf_set_tx_buf() before returning.
- * 
- * The PDU is in the buffer set by rf_set_rx_buf(); its length is the length
- * byte of its header.
- * 
- * @param crc_ok true if the CRC checked out
- * @return true to turn around and transmit, false to end the sequence
+ * @param crc_ok true if the CRC succeeded
+ * @return true to turn around and transmit at T_IFS, false to end the sequence
  */
 bool rf_on_rx_done(bool crc_ok);
 

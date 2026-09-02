@@ -5,7 +5,7 @@
 
 #include "ch32fun.h"
 
-/// Bring-up instrumentation: pulse PA9 high for the duration of LLE_IRQHandler
+// Sets PA9 high for the duration of LLE_IRQHandler
 #define RF_ISR_TRACE 1
 #if RF_ISR_TRACE
 #define RF_TRACE_PIN PA9
@@ -32,20 +32,14 @@ static void set_mode(uint16_t mode) {
     LL->CTRL_MOD = 0x30000 | mode;
 }
 
-/* --- Packet encryption --- */
 
-/// The connection's CCM context, in the register order the engine wants
 static uint32_t crypt_skd[4];
 static uint32_t crypt_ltk[4];
 static uint32_t crypt_ivm, crypt_ivs;
 
-/// Whether the next packet is to go through the AES block. The arm itself is
-/// held in the engine; this is the datapath half of it, which has to be ored
-/// into the mode word every time the radio is started or turned around.
+// Flag to encrypt / decrypt the next packet
 static volatile bool crypt_next;
 
-/// Load a word the way the engine reads its key and diversifier registers:
-/// most significant octet of the value at the lowest address
 static uint32_t ld32be(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16)
          | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
@@ -58,6 +52,7 @@ static uint32_t ld32le(const uint8_t *p) {
 
 void rf_crypt_set_key(const uint8_t ltk[16], const uint8_t skd[16],
                       const uint8_t iv[8]) {
+    // From Claude:
     // The key and the diversifier go in reversed, most significant octet
     // first, which is what makes the engine's internal derivation come out as
     // the spec's SK = AES-128(LTK, SKD). The nonce's IV is not reversed: it
@@ -72,7 +67,6 @@ void rf_crypt_set_key(const uint8_t ltk[16], const uint8_t skd[16],
 
 void rf_crypt_arm(bool tx, uint64_t counter) {
     // We are the peripheral, so our own packets carry a zero direction bit
-    // and the central's a one
     uint32_t ctrl = AES_CTRL_CCM_MODE | (tx ? 0 : AES_CTRL_CCM_DIR);
 
     LL->CTRL_MOD |= (1 << 7);
@@ -95,9 +89,8 @@ void rf_crypt_off() {
 }
 
 bool rf_crypt_mic_ok(const uint8_t *buf) {
-    // The radio writes a status footer behind the frame; for an encrypted one
-    // bit 7 of it is the authentication failure flag. LENGTH has already been
-    // rewritten to the plaintext length by the time we look.
+    // The AES engine writes a status byte at the end
+    // Bit 7 is set if the MIC check failed
     int plaintext_len = buf[1];
     return !(buf[plaintext_len + 9] & 0x80);
 }
@@ -161,6 +154,7 @@ static void tx_tune() {
         RF->TXCTUNE_CO[i] = ((uint32_t*)txctune_co)[i];
     }
 
+    // From iSLER.h:
     // This GA interpolating is not exactly what is done in EVT
     // Actually the reception on a BLE monitor is better when this is left out completely
     // This will need some proper experimentation by people with 2.4GHz SDRs
@@ -362,7 +356,8 @@ void rf_cancel() {
 	LL->LL0 |= LL_STOP;
 }
 
-/// Signal strength of the last packet received, in dBm
+// Signal strength of the last packet received (in dBm?)
+// I'm not sure if we need to store this or the hardware latches it
 static volatile int8_t rx_rssi = 0;
 
 int8_t rf_last_rssi() {
@@ -383,8 +378,6 @@ void LLE_IRQHandler() {
 
     // TX completion
     if (irqs & ((1<<0) | (1<<3))) {
-        // The packet just sent consumed whatever was armed for it; the
-        // callback arms the turnaround, if it wants one encrypted
         crypt_next = false;
         bool do_rx = rf_on_tx_done();
         if (do_rx) {

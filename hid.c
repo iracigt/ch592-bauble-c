@@ -5,18 +5,46 @@
 #include "gatt.h"
 #include "hid.h"
 
-#define REPORT_LEN 8
+/// Modifiers, reserved, six keycodes
+#define KEYBOARD_REPORT_LEN 8
+
+/// One 16-bit usage
+#define CONSUMER_REPORT_LEN 2
 
 /// What is left of the string being typed, or NULL. The queue holds two
 /// reports per keystroke, so a string of any length has to be fed into it as
 /// room frees up rather than all at once.
 static const char *pending;
 
+/// A report waiting to go out, along with the characteristic it belongs to,
+/// since the keyboard and the consumer control have one each
+typedef struct {
+    uint16_t handle;
+    uint8_t len;
+    uint8_t data[KEYBOARD_REPORT_LEN];
+} report_t;
+
 /// Reports waiting for a connection event, oldest first
-static uint8_t queue[HID_QUEUE_LEN][REPORT_LEN];
+static report_t queue[HID_QUEUE_LEN];
 static uint8_t q_head = 0;  ///< next report to send
 static uint8_t q_tail = 0;  ///< where the next report is put
 static uint8_t q_count = 0;
+
+/// Put a report at the back of the queue, zero padded to its length
+static bool enqueue(uint16_t handle, uint8_t len, const uint8_t *data, uint8_t n) {
+    if(q_count == HID_QUEUE_LEN) return false;
+    if(n > len) n = len;
+
+    report_t *r = &queue[q_tail];
+    r->handle = handle;
+    r->len = len;
+    memset(r->data, 0, len);
+    if(data) memcpy(r->data, data, n);
+
+    q_tail = (q_tail + 1) % HID_QUEUE_LEN;
+    q_count++;
+    return true;
+}
 
 /// The usage ID of a printable character, with bit 7 set if it is typed with
 /// shift held. Zero for anything the keyboard cannot produce.
@@ -70,16 +98,27 @@ static uint8_t key_for_char(char c) {
 }
 
 bool hid_report(uint8_t mods, const uint8_t *keys, uint8_t n_keys) {
-    if(q_count == HID_QUEUE_LEN) return false;
     if(n_keys > 6) n_keys = 6;
 
-    uint8_t *r = queue[q_tail];
-    memset(r, 0, REPORT_LEN);
-    r[0] = mods;
-    if(keys) memcpy(&r[2], keys, n_keys);
+    uint8_t report[KEYBOARD_REPORT_LEN] = { mods, 0 };
+    if(keys) memcpy(&report[2], keys, n_keys);
 
-    q_tail = (q_tail + 1) % HID_QUEUE_LEN;
-    q_count++;
+    return enqueue(GATT_HANDLE_REPORT_IN, KEYBOARD_REPORT_LEN,
+                   report, KEYBOARD_REPORT_LEN);
+}
+
+bool hid_consumer(uint16_t usage) {
+    uint8_t report[CONSUMER_REPORT_LEN] = { usage & 0xff, usage >> 8 };
+    return enqueue(GATT_HANDLE_REPORT_CC, CONSUMER_REPORT_LEN,
+                   report, CONSUMER_REPORT_LEN);
+}
+
+bool hid_consumer_tap(uint16_t usage) {
+    // Both halves have to fit, or the host is left holding the key down
+    if(q_count + 2 > HID_QUEUE_LEN) return false;
+
+    hid_consumer(usage);
+    hid_consumer(HID_CC_NONE);
     return true;
 }
 
@@ -115,7 +154,8 @@ bool hid_type(const char *s) {
 
 void hid_poll() {
     // Reports are only meaningful to a host that asked for them
-    if(!gatt_notify_enabled(GATT_HANDLE_REPORT_IN)) {
+    if(!gatt_notify_enabled(GATT_HANDLE_REPORT_IN) &&
+       !gatt_notify_enabled(GATT_HANDLE_REPORT_CC)) {
         hid_flush();
         return;
     }
@@ -123,8 +163,13 @@ void hid_poll() {
     fill_from_pending();
     if(q_count == 0) return;
 
-    if(!gatt_write(GATT_HANDLE_REPORT_IN, queue[q_head], REPORT_LEN)) return;
-    if(!gatt_notify(GATT_HANDLE_REPORT_IN)) return; // radio busy, try later
+    // A host may subscribe to one report and not the other; anything it is
+    // not listening to is dropped rather than left to block the queue
+    const report_t *r = &queue[q_head];
+    if(gatt_notify_enabled(r->handle)) {
+        if(!gatt_write(r->handle, r->data, r->len)) return;
+        if(!gatt_notify(r->handle)) return; // radio busy, try later
+    }
 
     q_head = (q_head + 1) % HID_QUEUE_LEN;
     q_count--;

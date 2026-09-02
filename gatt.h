@@ -123,6 +123,9 @@ bool gatt_write(uint16_t handle, const uint8_t *in, uint8_t len);
 /// Handle of the output report, the keyboard LED state the host writes
 #define GATT_HANDLE_REPORT_OUT 0x001E
 
+/// Handle of the consumer control input report, for media and volume keys
+#define GATT_HANDLE_REPORT_CC  0x0021
+
 /// Handle of the protocol mode, which we hold at report mode
 #define GATT_HANDLE_PROTO_MODE 0x0018
 

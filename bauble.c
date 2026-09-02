@@ -60,8 +60,11 @@ static void handle_ble_events() {
     // The status does not say which characteristic was subscribed to, so ask
     // about the one we care about
     if(status & (BLE_STATUS_NOTIFY_ENABLED | BLE_STATUS_NOTIFY_DISABLED)) {
-        bool on = gatt_notify_enabled(GATT_HANDLE_REPORT_IN);
-        printf("keyboard %s\n", on ? "subscribed" : "unsubscribed");
+        bool kbd = gatt_notify_enabled(GATT_HANDLE_REPORT_IN);
+        bool cc = gatt_notify_enabled(GATT_HANDLE_REPORT_CC);
+        printf("keyboard %s, consumer %s\n",
+               kbd ? "subscribed" : "unsubscribed",
+               cc ? "subscribed" : "unsubscribed");
     }
 
     if(status & BLE_STATUS_DISCONNECTED) {
@@ -112,7 +115,8 @@ int main()
 
             if(greet_ticks && --greet_ticks == 0) {
                 printf("typing\n");
-                hid_type("hello from bauble\n");
+                hid_consumer_tap(HID_CC_BROWSER_HOME);
+                hid_type("youtu.be/dQw4w9WgXcQ\n");
             }
 
             hid_poll();

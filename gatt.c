@@ -46,6 +46,9 @@ static const uint8_t val_report_in_decl[] = {
 static const uint8_t val_report_out_decl[] = {
     GATT_PROP_READ | GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP, 0x1E, 0x00, 0x4D, 0x2A
 };
+static const uint8_t val_report_cc_decl[] = {
+    GATT_PROP_READ | GATT_PROP_NOTIFY, 0x21, 0x00, 0x4D, 0x2A
+};
 
 static const uint8_t val_name[] = { 'b', 'a', 'u', 'b', 'l', 'e' };
 
@@ -60,13 +63,17 @@ static const uint8_t val_manuf[] = { 'b', 'a', 'u', 'b', 'l', 'e' };
 /// bcdHID 1.11, country code 0 (not localized), NormallyConnectable
 static const uint8_t val_hid_info[] = { 0x11, 0x01, 0x00, 0x02 };
 
-/// A plain keyboard: eight modifier bits, a reserved byte, five LED output
-/// bits with three bits of padding, and six keycodes. No report ID, so the
-/// report reference descriptors below use ID 0.
+/// Two top level collections, so every report carries an ID: a plain keyboard
+/// as report 1, being eight modifier bits, a reserved byte, five LED output
+/// bits with three bits of padding, and six keycodes; and a consumer control
+/// as report 2, one 16-bit usage at a time for keys like volume up. The IDs
+/// appear here and in the report reference descriptors below, but not in the
+/// reports themselves: over GATT each report has its own characteristic.
 static const uint8_t val_report_map[] = {
     0x05, 0x01,        // Usage Page (Generic Desktop)
     0x09, 0x06,        // Usage (Keyboard)
     0xA1, 0x01,        // Collection (Application)
+    0x85, 0x01,        //   Report ID (1)
     0x05, 0x07,        //   Usage Page (Keyboard)
     0x19, 0xE0,        //   Usage Minimum (Left Control)
     0x29, 0xE7,        //   Usage Maximum (Right GUI)
@@ -96,11 +103,25 @@ static const uint8_t val_report_map[] = {
     0x29, 0x65,        //   Usage Maximum (101)
     0x81, 0x00,        //   Input (Data, Array) - keycodes
     0xC0,              // End Collection
+
+    0x05, 0x0C,        // Usage Page (Consumer)
+    0x09, 0x01,        // Usage (Consumer Control)
+    0xA1, 0x01,        // Collection (Application)
+    0x85, 0x02,        //   Report ID (2)
+    0x15, 0x00,        //   Logical Minimum (0)
+    0x26, 0xFF, 0x03,  //   Logical Maximum (1023)
+    0x19, 0x00,        //   Usage Minimum (0)
+    0x2A, 0xFF, 0x03,  //   Usage Maximum (1023)
+    0x75, 0x10,        //   Report Size (16)
+    0x95, 0x01,        //   Report Count (1)
+    0x81, 0x00,        //   Input (Data, Array) - one usage held down
+    0xC0,              // End Collection
 };
 
 /// Report reference descriptors: report ID then type (1 input, 2 output)
-static const uint8_t val_report_in_ref[] = { 0x00, 0x01 };
-static const uint8_t val_report_out_ref[] = { 0x00, 0x02 };
+static const uint8_t val_report_in_ref[] = { 0x01, 0x01 };
+static const uint8_t val_report_out_ref[] = { 0x01, 0x02 };
+static const uint8_t val_report_cc_ref[] = { 0x02, 0x01 };
 
 /* Values a client can change, and the client configurations */
 
@@ -120,6 +141,10 @@ static uint8_t val_report_in_cccd[2] = { 0, 0 };
 
 /// The host's LED state
 static uint8_t val_report_out[1] = { 0 };
+
+/// The consumer usage held down, little endian, or zero for none
+static uint8_t val_report_cc[2] = { 0 };
+static uint8_t val_report_cc_cccd[2] = { 0, 0 };
 
 static const gatt_attr_t attrs[] = {
     /* Generic Access */
@@ -164,6 +189,10 @@ static const gatt_attr_t attrs[] = {
     { 0x001D, UUID_CHARACTERISTIC,  val_report_out_decl,  5, false, NULL },
     { 0x001E, 0x2A4D,               val_report_out,       1, true,  NULL },
     { 0x001F, UUID_REPORT_REF,      val_report_out_ref,   2, false, NULL },
+    { 0x0020, UUID_CHARACTERISTIC,  val_report_cc_decl,   5, false, NULL },
+    { 0x0021, 0x2A4D,               val_report_cc,        2, false, val_report_cc_cccd },
+    { 0x0022, UUID_CCCD,            val_report_cc_cccd,   2, true,  NULL },
+    { 0x0023, UUID_REPORT_REF,      val_report_cc_ref,    2, false, NULL },
 };
 
 #define NUM_ATTRS (sizeof(attrs) / sizeof(attrs[0]))

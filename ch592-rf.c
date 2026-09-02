@@ -16,8 +16,6 @@
 #define RF_TRACE_LOW()
 #endif
 
-/// BLE channel to RF channel LUT
-static const uint8_t channel_map[] = {1,2,3,4,5,6,7,8,9,10,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,0,11,39};
 
 static void set_mode(uint16_t mode) {
     if(mode) {
@@ -198,8 +196,7 @@ static void rx_tune() {
     RF->RF20 |= 0x10000;
     RF->RF20 = (RF->RF20 & 0xffffffe0) | tuneFilter;
     RF->RF2 &= 0xffdfffff;
-    // uint32_t tuneFilter2M = (tuneFilter +2 < 0x1f) ? (tuneFilter +2) : 0x1f;
-
+    
     // RXADC
     RF->RF22 &= 0xfffeffff;
     RF->RF2 |= 0x10000;
@@ -208,29 +205,35 @@ static void rx_tune() {
 }
 
 static void rf_tune() {
-    set_mode(DEVMODE_TUNE);
+
+    BB->CTRL_CFG = DEVSETMODE_ON;
+    RF->RF2 |= 0x330000;
+    LL->CTRL_MOD = 0x30000 | DEVMODE_TUNE;
+
     tx_tune();
     rx_tune();
-    set_mode(0);
+    
+    BB->CTRL_CFG = DEVSETMODE_OFF;
+    RF->RF2 &= 0xffcdffff;
+    LL->CTRL_MOD = 0x30000;
 }
 
 static void dev_init(uint8_t tx_pwr) {
 
-    LL->LL21 = 0x0; // 0x14 ch591/2
+    LL->LL21 = 0x0;
     LL->LLINT_EN = 0x000f;
 
-    // LL->RXBUF = (uint32_t)LLE_BUF;
     LL->LLSTATUS = 0xffffffff;
     RF->RF10 = 0x480;
 
     BB->CTRL_CFG |= 0x800000;
-    BB->BBSTATUS = 0x3ff; // ch584/5
+    BB->BBSTATUS = 0x3ff;
     BB->BBINT_EN = 0;
     BB->CTRL_TX = (BB->CTRL_TX & 0x81ffffff) | (tx_pwr & 0x3f) << 0x19;
     
     uint32_t uVar3 = 0;
     uint32_t uVar4 = 0;
-    if(tx_pwr < 29) { // ch585: 27
+    if(tx_pwr < 29) {
         uVar3 = 0x1000000;
         uVar4 = RF->RF23 & 0xf8ffffff;
     }
@@ -425,6 +428,10 @@ void LLE_IRQHandler() {
     
     if(irqs & LL_IRQ_TMR4) {
         rf_on_timer(4);
+    }
+
+    if(irqs & LL_IRQ_TMR5) {
+        rf_on_timer(5);
     }
 
     RF_TRACE_LOW();

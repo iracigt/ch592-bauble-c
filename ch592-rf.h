@@ -182,22 +182,24 @@ typedef struct {
 #define LLSTATUS            LL2
 #define LLINT_EN            LL3
 
-#define LL_IRQ_TMRn         (1 << 17)
-#define LL_IRQ_TMR0         (1 << 17)
-#define LL_IRQ_TMR1         (1 << 18)
-#define LL_IRQ_TMR2         (1 << 19)
-#define LL_IRQ_TMR3         (1 << 20)
-#define LL_IRQ_TMR4         (1 << 21)
+#define LL_IRQ_TMRn         (1 << 16)
+#define LL_IRQ_TMR0         (1 << 16)
+#define LL_IRQ_TMR1         (1 << 17)
+#define LL_IRQ_TMR2         (1 << 18)
+#define LL_IRQ_TMR3         (1 << 19)
+#define LL_IRQ_TMR4         (1 << 20)
+#define LL_IRQ_TMR5         (1 << 21)
 
 #define CTRL_MOD            LL20
 #define CTRL_MOD_RFSTOP     0xfffff8ff
 
-#define LLTMRn              LL25
-#define LLTMR0              LL25
-#define LLTMR1              LL26
-#define LLTMR2              LL27
-#define LLTMR3              LL28
-#define LLTMR4              LL29
+#define LLTMRn              LL24
+#define LLTMR0              LL24
+#define LLTMR1              LL25
+#define LLTMR2              LL26
+#define LLTMR3              LL27
+#define LLTMR4              LL28
+#define LLTMR5              LL29
 #define TXBUF               LL30
 #define RXBUF               LL31
 
@@ -219,7 +221,7 @@ typedef struct {
 #define AES_CTRL_CCM_ARM    (1 << 6)
 #define AES_CTRL_CCM_MODE   (1 << 7)
 
-/// Set by the hardware once a packet has been through the engine
+// Set by the hardware once a packet has been through the engine
 #define AES_STAT_CCM_DONE   (1 << 1)
 
 #define TXTUNE_CTRL         RF14

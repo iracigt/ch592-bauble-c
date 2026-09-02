@@ -911,7 +911,11 @@ static bool conn_on_rx_done(bool crc_ok) {
         // Only answer once the last answer is off our hands. A central will
         // not ask again before acknowledging, so this only drops requests
         // that were out of turn anyway.
-        if(tx_len != 0 || tx_frame_len != 0) {
+        if(rx_buf[1] == 0) {
+            // An empty PDU carries no request, so there is nothing to answer
+            // and nothing to drop; it is only here to keep the link ticking
+        }
+        else if(tx_len != 0 || tx_frame_len != 0) {
             // Something arrived that we have no room to answer, either
             // because the last answer is unacknowledged or because it is a
             // frame we have not finished sending

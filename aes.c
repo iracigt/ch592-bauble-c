@@ -5,6 +5,11 @@
 #include "ch32fun.h"
 #include "ch592-rf.h"
 
+// HEADS UP: This code is no longer used.
+// It implements block ECB encryption as functions
+// the BLE stack now uses on-the-fly encryption which is mostly transparent
+// All relevant details are over in ch592-rf.c
+
 /**
  * The AES accelerator
  *

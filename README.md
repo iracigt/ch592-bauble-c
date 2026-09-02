@@ -1,9 +1,11 @@
 # CH592 BLE Demo
 
-This is a test application showing BLE working on the WCH CH592 microcontroller.
-It uses ch32fun and reverse engineered details about the BLE core.
-Major improvements over the ch32fun BLE functions are support for auto TX/RX switching 
+This is a test application showing BLE working on the WCH CH592 microcontroller
+without using any vendor code or binary blobs.
+It uses [ch32fun](https://github.com/cnlohr/ch32fun) and newly reverse engineered details about the BLE hardware.
+Major improvements over the ch32fun radio functions are support for auto TX/RX switching 
 and hardware accelerated on-the-fly AES encryption.
+Register level docs for CH592 radio hardware are a work in progress and not currently in this repo.
 
 You are probably interested in [ch592-rf.c](ch592-rf.c)/[ch592-rf.h](ch592-rf.h).
 They implement the API in [rf.h](rf.h).
@@ -17,3 +19,11 @@ The demo application implements a BLE HID keyboard with legacy pairing.
 Pair and pulse PB22 low to type a string.
 Counters and state updates are printed over a minichlink terminal.
 The overall design is driven by interrupts, with most work happening in the LLE ISR.
+Tested on a cheap CH592 dev board programmed with a WCH-LinkE.
+
+## Related
+
+This is based on [ch32fun](https://github.com/cnlohr/ch32fun).
+The [iSLER.h](https://github.com/cnlohr/ch32fun/blob/master/extralibs/iSLER.h) header library in ch32fun
+provides basic BLE radio functionality and is the basis for [ch592-rf.c](ch592-rf.c).
+The interface has been redesigned to better support implementing BLE.

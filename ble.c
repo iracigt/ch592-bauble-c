@@ -594,9 +594,10 @@ static void conn_handle_control(uint8_t len) {
 
         case LL_FEATURE_REQ:
         case LL_PERIPHERAL_FEATURE_REQ:
-            // We support none of the optional features
+            // Only one optional feature supported: encryption
             rsp[0] = LL_FEATURE_RSP;
-            memset(&rsp[1], 0, 8);
+            rsp[1] = LL_FEATURE_LE_ENCRYPTION;
+            memset(&rsp[2], 0, 7);
             conn_load_control(9);
             break;
 

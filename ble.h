@@ -53,6 +53,9 @@
 /// Link layer error codes
 #define LL_ERR_PIN_OR_KEY_MISSING   0x06
 
+/// Link layer feature set bits
+#define LL_FEATURE_LE_ENCRYPTION    0x01
+
 /// Bluetooth Core Specification 5.0
 #define LL_VERSNR                   0x09
 
